@@ -11,7 +11,7 @@ function mockClient(role) {
   const P = ['imported','assigned','accepted','dispatched','transit','transit','pod','closed','closed','transit','pod'], I = [], L = [];
   for (let i=0; i<64; i++) {
     const d = D[i%D.length], k = i>=40?'closed':P[i%P.length], age = i>=40?15+(i-40)*7:(i%9)+1, tn = T.find(t=>t.id===d.default_transporter_id).name;
-    const b = {id:'i'+i,invoice_no:'JL/26-27/'+(6400+i),invoice_date:iso(-age),amount:6000+((i*7919)%52000),units:10+((i*13)%60),dealer_id:d.id,expected_date:iso(-age+d.transit_days),transporter_id:null,suggested_transporter_id:d.default_transporter_id,status:'imported',discrepancy:null,lr_no:null,lr_url:null,delay_reason:null,revised_date:null,pod_url:null,pod_status:'none',pod_note:null,dispatch_date:null,delivery_date:null,created_at:ts(-age)};
+    const b = {id:'i'+i,invoice_no:'JL/26-27/'+(6400+i),invoice_date:iso(-age),amount:6000+((i*7919)%52000),units:10+((i*13)%60),dealer_id:d.id,expected_date:iso(-age+d.transit_days),transporter_id:null,suggested_transporter_id:d.default_transporter_id,status:'imported',items:[{sno:1,desc:'FOOTWEAR 932 GENTS BLCK CASE BLCK 07X10',mrp:579,qty:1,pairs:24,rate:352,disc:3,uom:'CS',taxable:8194.56,gst:5}],discrepancy:null,lr_no:null,lr_url:null,delay_reason:null,revised_date:null,pod_url:null,pod_status:'none',pod_note:null,dispatch_date:null,delivery_date:null,created_at:ts(-age)};
     const log = (a,n,x) => L.push({id:L.length+1,invoice_id:b.id,actor:a,action:n,note:x||null,created_at:ts(-age+L.length%3*0.1)});
     log('System','Invoice imported');
     if (k!=='imported') { b.transporter_id = d.default_transporter_id; b.status='assigned'; log('HQ Admin','Assigned to '+tn); }
@@ -30,11 +30,11 @@ function mockClient(role) {
     limit(n){this.lim=n;return this} single(){this.one=true;return this} maybeSingle(){this.one=true;return this}
     insert(r){this.op='insert';this.rows=[].concat(r);return this} update(p){this.op='update';this.patch=p;return this} upsert(r,o={}){this.op='upsert';this.rows=[].concat(r);this.o=o;return this}
     vis(){let r=DB[this.t]; if(this.t==='invoices'&&me.role==='transporter') r=r.filter(x=>x.transporter_id===me.transporter_id); if(this.t==='activity_log'&&me.role==='transporter'){const ids=new Set(DB.invoices.filter(x=>x.transporter_id===me.transporter_id).map(x=>x.id)); r=r.filter(x=>ids.has(x.invoice_id));} return r.filter(x=>this.f.every(([c,v])=>x[c]===v));}
-    add(x){DB[this.t].push({id:'n'+(++uid),created_at:ts(0),...(this.t==='invoices'?{pod_status:'none'}:{}),...x});}
+    add(x){const o={id:'n'+(++uid),created_at:ts(0),...(this.t==='invoices'?{pod_status:'none',status:'imported'}:{}),...x};DB[this.t].push(o);return o;}
     run(){
       if(this.op==='select'){let r=this.vis(); if(this.ord) r=[...r].sort((a,b)=>(a[this.ord[0]]>b[this.ord[0]]?1:-1)*(this.ord[1]?1:-1)); if(this.lim) r=r.slice(0,this.lim); return {data:this.one?(r[0]||null):r,error:null};}
       if(this.op==='update'){this.vis().forEach(x=>Object.assign(x,this.patch));return {error:null};}
-      if(this.op==='insert'){this.rows.forEach(x=>this.add(x));return {error:null};}
+      if(this.op==='insert'){const out=this.rows.map(x=>this.add(x));return {data:this.one?out[0]:out,error:null};}
       this.rows.forEach(x=>{const e=DB[this.t].find(y=>y[this.o.onConflict]===x[this.o.onConflict]); if(!e) this.add(x); else if(!this.o.ignoreDuplicates) Object.assign(e,x);}); return {error:null};
     }
     then(a,b){return Promise.resolve(this.run()).then(a,b)}

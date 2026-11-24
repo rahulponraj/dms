@@ -14,6 +14,7 @@ $('#loginBtn').onclick = async () => {
   const { error } = await sb.auth.signInWithPassword({ email: $('#email').value, password: $('#pass').value });
   if (error) $('#loginErr').textContent = 'Check your email and password, then try again.'; else boot();
 };
+$('#logout2').onclick = () => $('#logout').click();
 $('#demoHQ').onclick = () => { sb = mockClient('admin'); boot(); };
 $('#demoTR').onclick = () => { sb = mockClient('transporter'); boot(); };
 $('#logout').onclick = async () => { await sb.auth.signOut(); location.reload(); };
@@ -73,7 +74,7 @@ async function refresh() { await load(); go(tab); }
 function bindRows() { document.querySelectorAll('tr.row').forEach(r=>r.onclick=()=>openInvoice(r.dataset.id)); }
 function table(list) {
   if (!list.length) return '<p class="muted">Nothing here yet.</p>';
-  return `<table><tr><th>Invoice</th><th>Dealer</th><th>Transporter</th><th>Due</th><th>Status</th></tr>${list.map(i=>`<tr class="row" data-id="${i.id}"><td><b>${esc(i.invoice_no)}</b></td><td>${esc(dName(i.dealer_id))}</td><td>${esc(tName(i.transporter_id))}</td><td>${fmt(due(i))}${late(i)?`<br><small style="color:var(--red)">${late(i)}d late</small>`:''}</td><td>${pill(i)}</td></tr>`).join('')}</table>`;
+  return `<table><tr><th>Invoice</th><th>Dealer</th><th class="hm">Transporter</th><th>Due</th><th>Status</th></tr>${list.map(i=>`<tr class="row" data-id="${i.id}"><td><b>${esc(i.invoice_no)}</b></td><td>${esc(dName(i.dealer_id))}</td><td class="hm">${esc(tName(i.transporter_id))}</td><td>${fmt(due(i))}${late(i)?`<br><small style="color:var(--red)">${late(i)}d late</small>`:''}</td><td>${pill(i)}</td></tr>`).join('')}</table>`;
 }
 async function feed() {
   const t0 = tab, {data} = await sb.from('activity_log').select('*').order('created_at',{ascending:false}).limit(10);
@@ -81,35 +82,57 @@ async function feed() {
   $('#feed').innerHTML = `<h3>Recent activity</h3>${(data||[]).length?`<table>${data.map(l=>{const i=invoices.find(x=>x.id===l.invoice_id);return `<tr class="row" data-id="${l.invoice_id}"><td><b>${esc(i?.invoice_no||'')}</b></td><td>${esc(l.action)}</td><td>${esc(l.actor)}</td><td class="muted">${new Date(l.created_at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</td></tr>`}).join('')}</table>`:'<p class="muted">No activity yet.</p>'}`; bindRows();
 }
 
+/* ---------- Charts + snapshot ---------- */
+const hbars = rows => !rows.length ? '<p class="muted">No data yet.</p>' : (mx => `<div class="hb">${rows.map(r=>`<div class="hr" ${r.key!==undefined?`data-drill="${r.key}"`:''} ${r.t?`data-t="${r.t}"`:''} ${r.d?`data-d="${r.d}"`:''}><span class="hl">${esc(r.label)}</span><div class="ht"><i style="width:${r.n?Math.max(3,r.n/mx*100):0}%;background:${r.c}"></i></div><b>${r.n}</b></div>`).join('')}</div>`)(Math.max(1,...rows.map(r=>r.n)));
+const stack = rows => !rows.length ? '<p class="muted">Assign invoices to see workload.</p>' : (mx => `<div class="hb">${rows.map(r=>`<div class="hr" data-drill="" data-t="${r.id}"><span class="hl">${esc(r.label)}</span><div class="ht">${[[r.d,'var(--green)'],[r.a,'var(--teal)'],[r.o,'var(--red)']].map(([n,c])=>n?`<i style="width:${n/mx*100}%;background:${c}"></i>`:'').join('')}</div><b>${r.p}</b></div>`).join('')}</div><div class="legend"><span><i style="background:var(--green)"></i>Delivered</span><span><i style="background:var(--teal)"></i>Active</span><span><i style="background:var(--red)"></i>Overdue</span><span>Right: on-time %</span></div>`)(Math.max(1,...rows.map(r=>r.d+r.a+r.o)));
+const cols = (labels, vals, color) => { const mx = Math.max(1,...vals); return `<div class="cols">${vals.map((v,k)=>`<div class="col"><b>${v}</b><i style="height:${Math.max(3,Math.round(v/mx*110))}px;background:${color}"></i><span>${labels[k]}</span></div>`).join('')}</div>`; };
+function monthSeries(l) { const ms=[...Array(6)].map((_,k)=>{const d=new Date();d.setMonth(d.getMonth()-5+k,1);return d.toISOString().slice(0,7)}); return {labels:ms.map(m=>new Date(m+'-01').toLocaleString('en-IN',{month:'short'})), vals:ms.map(m=>l.filter(i=>!open_(i)&&(i.delivery_date||'').startsWith(m)).length)}; }
+const snapHead = sub => `<div class="snaphead"><div><h3>Delivery snapshot</h3><span>${new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'long',year:'numeric'})} · ${esc(sub)}${sb.isDemo?' · Demo data':''}</span></div><div class="brand" style="color:#fff"><span class="mark"></span>DMS</div></div>`;
+const ageing = c => hbars([{label:'1–2 days late',n:c('late1'),c:'#f0a35e',key:'late1'},{label:'3–5 days late',n:c('late3'),c:'#e4693f',key:'late3'},{label:'6+ days late',n:c('late6'),c:'var(--red)',key:'late6'},{label:'Delay reported',n:c('delayed'),c:'var(--amber)',key:'delayed'}]);
+async function snap() {
+  const el = $('#snap'); if (!el) return; toast('Preparing snapshot…');
+  try {
+    const cv = await html2canvas(el, {scale:2, backgroundColor:'#f2f4f6', useCORS:true, onclone:d=>d.querySelector('#snap').classList.add('snapping')});
+    const blob = await new Promise(r=>cv.toBlob(r,'image/png')), name = `dms-snapshot-${today()}.png`, url = URL.createObjectURL(blob), file = new File([blob], name, {type:'image/png'});
+    const canShare = !!(navigator.canShare && navigator.canShare({files:[file]})), m = document.createElement('div'); m.className = 'drawer center';
+    m.innerHTML = `<div class="modal"><img src="${url}" alt="Dashboard snapshot"><div class="mbtns"><button class="btn primary" id="snDl">Download PNG</button>${canShare?'<button class="btn" id="snSh">Share</button>':''}<button class="btn" id="snX">Close</button></div></div>`;
+    document.body.appendChild(m); const close = () => { m.remove(); URL.revokeObjectURL(url); };
+    $('#snDl').onclick = () => { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); toast('Snapshot downloaded'); };
+    if (canShare) $('#snSh').onclick = async () => { try { await navigator.share({files:[file], title:'DMS delivery snapshot'}); } catch (e) {} };
+    $('#snX').onclick = close; m.onclick = e => e.target===m && close();
+  } catch (e) { toast('Could not create the snapshot.'); }
+}
+
 /* ---------- HQ dashboard ---------- */
 function dash() {
-  $('#title').textContent = 'Delivery overview';
-  const c = k => invoices.filter(F[k].f).length, S = stat(invoices), mo = today().slice(0,7), thisMonth = invoices.filter(i=>i.delivery_date&&i.delivery_date.startsWith(mo)).length;
-  const perf = transporters.map(t=>{const l=invoices.filter(i=>i.transporter_id===t.id);return {t,l,s:stat(l)}}).filter(p=>p.l.length).sort((a,b)=>b.l.length-a.l.length);
-  const chip = (k,l) => `<button class="chip" data-drill="${k}"><b>${c(k)}</b> ${l}</button>`;
-  $('#view').innerHTML = `<div class="kpis">${kpi('Needs assignment',c('assign'),'var(--blue)','assign')}${kpi('Awaiting acceptance',c('await'),'#7a5cd6','await')}${kpi('In progress',c('progress'),'var(--teal)','progress')}${kpi('Overdue',c('overdue'),'var(--red)','overdue')}${kpi('POD to review',c('pod'),'var(--amber)','pod')}${kpi('Closed',c('closed'),'var(--green)','closed')}</div>
+  $('#title').textContent = 'Delivery overview'; $('#actions').innerHTML = '<button class="btn primary" id="snapBtn">Share snapshot</button>'; $('#snapBtn').onclick = snap;
+  const c = k => invoices.filter(F[k].f).length, S = stat(invoices), mo = today().slice(0,7), thisMonth = invoices.filter(i=>i.delivery_date&&i.delivery_date.startsWith(mo)).length, M = monthSeries(invoices);
+  const perf = transporters.map(t=>{const l=invoices.filter(i=>i.transporter_id===t.id), s=stat(l);return {id:t.id,label:t.name,d:s.done,a:l.filter(open_).length-s.overdue,o:s.overdue,p:pc(s.ontime)}}).filter(p=>p.d+p.a+p.o).sort((a,b)=>(b.d+b.a+b.o)-(a.d+a.a+a.o)).slice(0,8);
+  const st = {}; invoices.filter(open_).forEach(i=>{const s=dealers.find(d=>d.id===i.dealer_id)?.state||'Unknown'; st[s]=(st[s]||0)+1;});
+  $('#view').innerHTML = `<div class="snap" id="snap">${snapHead('HQ overview')}
+  <div class="kpis">${kpi('Needs assignment',c('assign'),'var(--blue)','assign')}${kpi('Awaiting acceptance',c('await'),'#7a5cd6','await')}${kpi('In progress',c('progress'),'var(--teal)','progress')}${kpi('Overdue',c('overdue'),'var(--red)','overdue')}${kpi('POD to review',c('pod'),'var(--amber)','pod')}${kpi('Closed',c('closed'),'var(--green)','closed')}</div>
   <div class="kpis">${ins('On-time delivery',pc(S.ontime),'of delivered invoices')}${ins('Avg delivery time',S.avg==null?'—':S.avg+' days','invoice to delivery')}${ins('Value in transit',inr(S.value),'open invoices')}${ins('Delivered this month',thisMonth,'invoices')}</div>
-  <div class="split"><div class="panel"><h3>Transporter performance</h3><p class="muted">Select a transporter to see all their invoices.</p><table><tr><th>Transporter</th><th>Assigned</th><th>Active</th><th>Overdue</th><th>Delivered</th><th>On-time</th></tr>${perf.map(p=>`<tr class="crow" data-drill="" data-t="${p.t.id}"><td><b>${esc(p.t.name)}</b></td><td>${p.s.total}</td><td>${p.l.filter(open_).length}</td><td style="color:${p.s.overdue?'var(--red)':'inherit'}">${p.s.overdue}</td><td>${p.s.done}</td><td>${pc(p.s.ontime)}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">Assign invoices to see performance.</td></tr>'}</table></div>
-  <div class="panel"><h3>Overdue ageing</h3><p class="muted">How late open invoices are.</p><div class="chips">${chip('late1','1–2 days')}${chip('late3','3–5 days')}${chip('late6','6+ days')}</div><h3 style="margin-top:22px">Other flags</h3><div class="chips">${chip('delayed','delay reported')}${chip('rejected','POD rejected')}</div></div></div>
-  <div class="panel"><h3>Needs attention</h3>${table(invoices.filter(i=>overdue(i)||i.pod_status==='pending').sort((a,b)=>late(b)-late(a)).slice(0,10))}<p><button class="link" data-drill="overdue">View all overdue →</button></p></div>
+  <div class="charts"><div class="panel"><h3>Transporter workload</h3>${stack(perf)}</div><div class="panel"><h3>Deliveries per month</h3>${cols(M.labels,M.vals,'var(--teal)')}</div>
+  <div class="panel"><h3>Overdue ageing</h3>${ageing(c)}</div><div class="panel"><h3>Open invoices by state</h3>${hbars(Object.entries(st).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([s,n])=>({label:s,n,c:'var(--blue)'})))}</div></div></div>
+  <div class="panel" style="margin-top:18px"><h3>Needs attention</h3>${table(invoices.filter(i=>overdue(i)||i.pod_status==='pending').sort((a,b)=>late(b)-late(a)).slice(0,10))}<p><button class="link" data-drill="overdue">View all overdue →</button></p></div>
   <div class="panel" id="feed"><h3>Recent activity</h3><p class="muted">Loading…</p></div>`;
   bindRows(); feed();
 }
 
 /* ---------- Transporter dashboard ---------- */
 function tdash() {
-  $('#title').textContent = `Welcome, ${me.name||'transporter'}`;
-  const c = k => invoices.filter(F[k].f).length, S = stat(invoices);
+  $('#title').textContent = `Welcome, ${me.name||'transporter'}`; $('#actions').innerHTML = '<button class="btn primary" id="snapBtn">Share snapshot</button>'; $('#snapBtn').onclick = snap;
+  const c = k => invoices.filter(F[k].f).length, S = stat(invoices), M = monthSeries(invoices);
   const next = i => i.pod_status==='rejected'&&i.status!=='closed' ? 'Re-upload POD' : ({assigned:'Accept invoice',accepted:'Add LR and dispatch',dispatched:'Mark in transit',in_transit:'Update status or deliver'})[i.status];
   const act = invoices.filter(open_).sort((a,b)=>(due(a)||'')>(due(b)||'')?1:-1);
-  const ms = [...Array(6)].map((_,k)=>{const d=new Date();d.setMonth(d.getMonth()-5+k,1);return d.toISOString().slice(0,7)});
-  const mc = ms.map(m=>invoices.filter(i=>!open_(i)&&(i.delivery_date||'').startsWith(m)).length), mx = Math.max(1,...mc);
-  const byD = {}; invoices.forEach(i=>(byD[i.dealer_id]=byD[i.dealer_id]||[]).push(i));
-  $('#view').innerHTML = `<div class="kpis">${kpi('New requests',c('await'),'#7a5cd6','await')}${kpi('In progress',c('progress'),'var(--teal)','progress')}${kpi('Overdue',c('overdue'),'var(--red)','overdue')}${kpi('POD with HQ',c('pod'),'var(--amber)','pod')}${kpi('POD rejected',c('rejected'),'var(--red)','rejected')}${kpi('Completed',c('closed'),'var(--green)','closed')}</div>
+  const dn = invoices.filter(i=>!open_(i)&&i.delivery_date), ot = dn.filter(i=>i.delivery_date<=due(i)).length;
+  const byD = {}; invoices.forEach(i=>byD[i.dealer_id]=(byD[i.dealer_id]||0)+1);
+  $('#view').innerHTML = `<div class="snap" id="snap">${snapHead(me.name||'Transporter')}
+  <div class="kpis">${kpi('New requests',c('await'),'#7a5cd6','await')}${kpi('In progress',c('progress'),'var(--teal)','progress')}${kpi('Overdue',c('overdue'),'var(--red)','overdue')}${kpi('POD with HQ',c('pod'),'var(--amber)','pod')}${kpi('POD rejected',c('rejected'),'var(--red)','rejected')}${kpi('Completed',c('closed'),'var(--green)','closed')}</div>
   <div class="kpis">${ins('On-time delivery',pc(S.ontime),'of your deliveries')}${ins('Avg delivery time',S.avg==null?'—':S.avg+' days','invoice to delivery')}${ins('Total handled',S.total,'invoices')}${ins('Value delivered',inr(S.delivered),'completed')}</div>
-  <div class="panel"><h3>Needs your action</h3>${act.length?`<table><tr><th>Invoice</th><th>Dealer</th><th>Due</th><th>Next step</th><th>Status</th></tr>${act.slice(0,10).map(i=>`<tr class="row" data-id="${i.id}"><td><b>${esc(i.invoice_no)}</b></td><td>${esc(dName(i.dealer_id))}</td><td>${fmt(due(i))}${late(i)?`<br><small style="color:var(--red)">${late(i)}d late</small>`:''}</td><td><b>${next(i)||''}</b></td><td>${pill(i)}</td></tr>`).join('')}</table>`:'<p class="muted">You are all caught up.</p>'}</div>
-  <div class="split"><div class="panel"><h3>Deliveries per month</h3><div class="bars">${ms.map((m,k)=>`<div class="bar"><span>${new Date(m+'-01').toLocaleString('en-IN',{month:'short',year:'2-digit'})}</span><div><i style="width:${mc[k]/mx*100}%"></i></div><span>${mc[k]}</span></div>`).join('')}</div></div>
-  <div class="panel"><h3>By dealer</h3><table><tr><th>Dealer</th><th>Shipments</th><th>Delivered</th><th>On-time</th></tr>${Object.entries(byD).map(([id,l])=>[id,l,stat(l)]).sort((a,b)=>b[1].length-a[1].length).slice(0,8).map(([id,l,s])=>`<tr class="crow" data-drill="" data-d="${id}"><td>${esc(dName(id))}</td><td>${l.length}</td><td>${s.done}</td><td>${pc(s.ontime)}</td></tr>`).join('')}</table></div></div>
+  <div class="charts"><div class="panel"><h3>Deliveries per month</h3>${cols(M.labels,M.vals,'var(--teal)')}</div><div class="panel"><h3>On time vs late</h3>${hbars([{label:'On time',n:ot,c:'var(--green)'},{label:'Late',n:dn.length-ot,c:'var(--red)'}])}<h3 style="margin-top:20px">Overdue ageing</h3>${ageing(c)}</div>
+  <div class="panel" style="grid-column:1/-1"><h3>Shipments by dealer</h3>${hbars(Object.entries(byD).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([id,n])=>({label:dName(id),n,c:'var(--teal)',key:'',d:id})))}</div></div></div>
+  <div class="panel" style="margin-top:18px"><h3>Needs your action</h3>${act.length?`<table><tr><th>Invoice</th><th>Dealer</th><th>Due</th><th>Next step</th><th class="hm">Status</th></tr>${act.slice(0,10).map(i=>`<tr class="row" data-id="${i.id}"><td><b>${esc(i.invoice_no)}</b></td><td>${esc(dName(i.dealer_id))}</td><td>${fmt(due(i))}${late(i)?`<br><small style="color:var(--red)">${late(i)}d late</small>`:''}</td><td><b>${next(i)||''}</b></td><td class="hm">${pill(i)}</td></tr>`).join('')}</table>`:'<p class="muted">You are all caught up.</p>'}</div>
   <div class="panel" id="feed"><h3>Recent activity</h3><p class="muted">Loading…</p></div>`;
   bindRows(); feed();
 }
@@ -119,7 +142,7 @@ function inv() {
   const admin = me.role==='admin', P = F[filter.s]||F[''];
   $('#title').textContent = filter.s==='' ? (admin?'All invoices':'My deliveries') : (filter.s==='await'&&!admin ? 'New requests' : P.l);
   $('#actions').innerHTML = `${admin?`<label class="btn primary">Upload invoice PDF<input type="file" accept=".pdf" hidden id="impPdf"></label><label class="btn">Import CSV<input type="file" accept=".csv" hidden id="impInv"></label>`:''}<button class="btn" id="exp">Export CSV</button>`;
-  const full = l => !l.length ? '<p class="muted">Nothing here yet.</p>' : `<table><tr><th>Invoice</th><th>Dealer</th><th>Units</th><th>Amount</th>${admin?'<th>Transporter</th>':''}<th>LR</th><th>Due</th><th>Status</th></tr>${l.map(i=>`<tr class="row" data-id="${i.id}"><td><b>${esc(i.invoice_no)}</b><br><small class="muted">${fmt(i.invoice_date)}</small></td><td>${esc(dName(i.dealer_id))}<br><small class="muted">${esc(dCity(i.dealer_id))}</small></td><td>${i.units??'—'}</td><td>${inr(i.amount)}</td>${admin?`<td>${esc(tName(i.transporter_id))}</td>`:''}<td>${esc(i.lr_no||'—')}</td><td>${fmt(due(i))}${late(i)?`<br><small style="color:var(--red)">${late(i)}d late</small>`:''}</td><td>${pill(i)}</td></tr>`).join('')}</table>`;
+  const full = l => !l.length ? '<p class="muted">Nothing here yet.</p>' : `<table><tr><th>Invoice</th><th>Dealer</th><th class="hm">Units</th><th class="hm">Amount</th>${admin?'<th class="hm">Transporter</th>':''}<th class="hm">LR</th><th>Due</th><th>Status</th></tr>${l.map(i=>`<tr class="row" data-id="${i.id}"><td><b>${esc(i.invoice_no)}</b><br><small class="muted">${fmt(i.invoice_date)}</small></td><td>${esc(dName(i.dealer_id))}<br><small class="muted">${esc(dCity(i.dealer_id))}</small></td><td class="hm">${i.units??'—'}</td><td class="hm">${inr(i.amount)}</td>${admin?`<td class="hm">${esc(tName(i.transporter_id))}</td>`:''}<td class="hm">${esc(i.lr_no||'—')}</td><td>${fmt(due(i))}${late(i)?`<br><small style="color:var(--red)">${late(i)}d late</small>`:''}</td><td>${pill(i)}</td></tr>`).join('')}</table>`;
   $('#view').innerHTML = `<div class="panel"><div class="tools"><button class="link" id="back">← Dashboard</button><input id="q" placeholder="Search invoice or dealer" value="${esc(filter.q)}"><select id="fs">${Object.entries(F).map(([k,v])=>`<option value="${k}">${k===''?'All statuses':v.l}</option>`).join('')}</select>${filter.t?`<span class="chip">Transporter: ${esc(tName(filter.t))} <button class="link" data-clear="t">✕</button></span>`:''}${filter.d?`<span class="chip">Dealer: ${esc(dName(filter.d))} <button class="link" data-clear="d">✕</button></span>`:''}</div><p class="muted" id="sum"></p><div id="tbl"></div></div>`;
   $('#fs').value = filter.s; let cur = [];
   const draw = () => { filter.q=$('#q').value; filter.s=$('#fs').value; const q=filter.q.toLowerCase(), f=(F[filter.s]||F['']).f;
@@ -151,8 +174,8 @@ async function openInvoice(id) {
   }
   $('#drawerBody').innerHTML = `<h3 style="font-size:26px">${esc(i.invoice_no)}</h3><p class="muted">${esc(dName(i.dealer_id))} · ₹${Number(i.amount||0).toLocaleString('en-IN')}</p>
   <div class="route">${STEPS.map((s,n)=>`<div class="stop ${n<=idx?'done':''} ${n===idx?'now':''} ${late?'late':''}"><i></i>${s[1]}</div>`).join('')}</div>
-  <div class="grid2"><div><span>Invoice date</span>${fmt(i.invoice_date)}</div><div><span>Expected delivery</span>${fmt(i.expected_date)}</div><div><span>Revised date</span>${fmt(i.revised_date)}</div><div><span>Transporter</span>${esc(tName(i.transporter_id))}</div><div><span>LR number</span>${esc(i.lr_no||'—')}</div><div><span>LR document</span>${await link(i.lr_url,'Open LR')}</div><div><span>POD</span>${await link(i.pod_url,'Open POD')} ${i.pod_status!=='none'?`(${i.pod_status})`:''}</div><div><span>Status</span>${pill(i)}</div></div>
-  ${i.delay_reason?`<p><b>Delay:</b> ${esc(i.delay_reason)}</p>`:''}${i.discrepancy?`<p><b>Discrepancy:</b> ${esc(i.discrepancy)}</p>`:''}${i.pod_note?`<p><b>POD note:</b> ${esc(i.pod_note)}</p>`:''}${act}
+  <div class="grid2"><div><span>Invoice date</span>${fmt(i.invoice_date)}</div><div><span>Expected delivery</span>${fmt(i.expected_date)}</div><div><span>Revised date</span>${fmt(i.revised_date)}</div><div><span>Transporter</span>${esc(tName(i.transporter_id))}</div><div><span>LR number</span>${esc(i.lr_no||'—')}</div><div><span>LR document</span>${await link(i.lr_url,'Open LR')}</div><div><span>POD</span>${await link(i.pod_url,'Open POD')} ${i.pod_status!=='none'?`(${i.pod_status})`:''}</div><div><span>Status</span>${pill(i)}</div>${i.invoice_pdf?`<div><span>Invoice PDF</span>${await link(i.invoice_pdf,'Open invoice')}</div>`:''}</div>
+  ${itemsHtml(i)}${i.delay_reason?`<p><b>Delay:</b> ${esc(i.delay_reason)}</p>`:''}${i.discrepancy?`<p><b>Discrepancy:</b> ${esc(i.discrepancy)}</p>`:''}${i.pod_note?`<p><b>POD note:</b> ${esc(i.pod_note)}</p>`:''}${act}
   <h4>Activity</h4><div class="log">${(log||[]).map(l=>`<div><b>${esc(l.action)}</b> · ${esc(l.actor)}<br>${new Date(l.created_at).toLocaleString('en-IN')}${l.note?'<br>'+esc(l.note):''}</div>`).join('')||'No activity yet.'}</div>`;
   $('#drawer').hidden = false;
 }
@@ -193,26 +216,138 @@ async function saveInvoices(rows) {
   toast(`Imported ${out.length} invoices${skipped?` · skipped ${skipped} (dealer not found or fields missing)`:''}`); await refresh(); return out;
 }
 async function importInvoices(e) { const rows = await readCSV(e); if (rows) saveInvoices(rows); }
-async function importPdf(e) {
-  const f = e.target.files[0]; e.target.value=''; if (!f) return;
-  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-  const doc = await pdfjsLib.getDocument({data: await f.arrayBuffer()}).promise; let txt = '';
-  for (let p=1; p<=doc.numPages; p++) txt += (await (await doc.getPage(p)).getTextContent()).items.map(i=>i.str).join(' ') + ' ';
-  txt = txt.replace(/\s+/g,' ');
-  const no = (txt.match(/Invoice No\.?:?\s*([A-Z0-9\/-]+)/i)||[])[1], dt = (txt.match(/Invoice Date:?\s*(\d{1,2} \w{3} \d{4})/i)||[])[1];
-  const amt = (txt.match(/Grand Total:?\s*([\d,.]+)/i)||[])[1], units = (txt.match(/Total\s+[\d.]+\s+([\d.]+)\s+[\d.]+/)||[])[1];
-  const key = s => s.toUpperCase().replace(/\s+/g,''), T = key(txt);
-  const d = [...dealers].sort((a,b)=>b.name.length-a.name.length).find(x => T.includes(key(x.name)));
-  if (!no || !dt || !d) return toast('Could not read this PDF. Check that the invoice number, date and dealer name are in the dealer list.');
-  const done = await saveInvoices([{invoice_no:no, invoice_date:new Date(dt+' 12:00').toISOString().slice(0,10), dealer_name:d.name, units, amount:(amt||'').replace(/,/g,'')}]);
-  const inv = invoices.find(x => x.invoice_no===no); if (done && inv) { go('inv'); openInvoice(inv.id); }
+/* ---------- Invoice PDF reading (pdf.js text positions, no AI) ---------- */
+const GST = /\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/;
+const num = s => parseFloat(String(s||'').replace(/,/g,'')) || 0;
+const MON = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+const isoD = (y,m,d) => `${String(y).length===2?'20'+y:y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+function parseDate(s) {
+  s = String(s||''); let m;
+  if ((m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/))) return isoD(m[1],m[2],m[3]);
+  if ((m = s.match(/(\d{1,2})[\s\-\/.]+([A-Za-z]{3})[A-Za-z]*[\s\-\/.,]+(\d{2,4})/)) && MON.includes(m[2].toLowerCase())) return isoD(m[3],MON.indexOf(m[2].toLowerCase())+1,m[1]);
+  if ((m = s.match(/(\d{1,2})[\-\/.](\d{1,2})[\-\/.](\d{2,4})/))) return isoD(m[3],m[2],m[1]);
+  return '';
 }
+function buildRows(items) {
+  const its = items.filter(i=>i.s.trim()).map(i=>({...i,s:i.s.trim()})).sort((a,b)=>b.y-a.y||a.x-b.x), rows = []; let cur = null;
+  its.forEach(it => { if (!cur || Math.abs(cur.y-it.y)>2.5) { cur = {y:it.y,a:[]}; rows.push(cur); } cur.a.push(it); });
+  return rows.map(r => { const out = []; r.a.sort((a,b)=>a.x-b.x).forEach(c => { const p = out[out.length-1];
+    if (p && c.x-(p.x+p.w) <= Math.max(3,(c.h||8)*0.4)) { p.s += ' '+c.s; p.w = c.x+c.w-p.x; p.parts.push({s:c.s,x:c.x,w:c.w}); } else out.push({s:c.s,x:c.x,w:c.w,h:c.h,parts:[{s:c.s,x:c.x,w:c.w}]}); }); return out; });
+}
+async function readPdf(file) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const doc = await pdfjsLib.getDocument({data: await file.arrayBuffer()}).promise; let flow = '', rows = [];
+  for (let p=1; p<=doc.numPages; p++) {
+    const tc = await (await doc.getPage(p)).getTextContent(); tc.items.forEach(it => { flow += it.str + (it.hasEOL ? '\n' : ' '); });
+    rows.push(...buildRows(tc.items.map(it=>({s:it.str,x:it.transform[4],y:it.transform[5],w:it.width,h:it.height}))));
+  }
+  return {flow, rows, lines: rows.map(r=>r.map(c=>c.s).join(' ').replace(/\s+/g,' '))};
+}
+const classify = t => { const l = t.toLowerCase().replace(/\s+/g,' ').trim();
+  if (/^(s\.?\s?no|sr\.?\s?no|sl\.?\s?no|sl|#|no\.?)$/.test(l)) return 'sno';
+  if (/desc|particular|goods|item|product|article/.test(l)) return 'desc'; if (/hsn/.test(l)) return 'hsn'; if (/mrp/.test(l)) return 'mrp';
+  if (/rate|price/.test(l)) return 'rate'; if (/pair|pcs|piece/.test(l)) return 'pairs'; if (/qty|quant|carton|case/.test(l)) return 'qty'; if (/disc/.test(l)) return 'disc';
+  if (/uom|^unit/.test(l)) return 'uom'; if (/taxable|amount|amt|value/.test(l)) return 'taxable'; if (/gst|tax|%/.test(l)) return 'gst'; return ''; };
+function readTable(rows) {
+  const parts = r => r.flatMap(c=>c.parts||[c]), hi = rows.findIndex(r => { const k = new Set(parts(r).map(c=>classify(c.s)).filter(Boolean)); return k.has('desc') && k.size>=3; });
+  if (hi<0) return null;
+  const cols = []; parts(rows[hi]).forEach(c => { const k = classify(c.s); if (!k) return; const p = cols[cols.length-1]; if (p && p.k===k && c.x-p.x1<=30) p.x1 = c.x+c.w; else cols.push({k,x0:c.x,x1:c.x+c.w}); });
+  const colOf = c => { const a = c.x, b = c.x+c.w; let best = null, bo = 0;
+    cols.forEach(h => { const o = Math.min(b,h.x1)-Math.max(a,h.x0); if (o>bo) { bo = o; best = h; } }); if (best) return best;
+    let bd = 1e9; cols.forEach(h => { const d = Math.min(Math.abs(b-h.x1),Math.abs(a-h.x0),Math.abs((a+b)/2-(h.x0+h.x1)/2)); if (d<bd) { bd = d; best = h; } }); return best; };
+  const items = []; let total = null, prevItem = false;
+  for (let r=hi+1; r<rows.length; r++) {
+    const row = rows[r], text = row.map(c=>c.s).join(' ');
+    if (/^(sub\s?total|total|grand total)\b/i.test(text)) { total = {}; row.forEach(c => { const h = colOf(c); if (h && /\d/.test(c.s)) total[h.k] = (total[h.k]||0)+num(c.s); }); break; }
+    if (/remarks|amount in words|tax summary|terms|^page \d/i.test(text)) break;
+    const o = {}; row.forEach(c => { const h = colOf(c); if (h) o[h.k] = ((o[h.k]||'')+' '+c.s).trim(); });
+    const hasNum = ['rate','taxable','qty','pairs'].some(k=>o[k]&&/\d/.test(o[k]));
+    if (hasNum && o.desc) { items.push({sno:+o.sno||items.length+1, desc:o.desc, mrp:num(o.mrp), qty:num(o.qty), pairs:num(o.pairs)||num(o.qty), rate:num(o.rate), disc:num(o.disc), uom:(o.uom||'').trim(), taxable:num(o.taxable), gst:num(o.gst)}); prevItem = true; }
+    else if (!hasNum && o.desc && prevItem && items.length) items[items.length-1].desc += ' '+o.desc; else prevItem = false;
+  }
+  return {items, total};
+}
+const NN = '[\\d,]+(?:\\.\\d+)?', ITEM = new RegExp(`^(\\d+)\\s+(.+?)\\s+(${NN}|[—–−-])\\s+(${NN})\\s+(${NN})\\s+(${NN})\\s+(${NN})\\s+([A-Z]{2,4})\\s+(${NN})\\s+(\\d+(?:\\.\\d+)?)$`);
+function parseInvoice(flow, lines, rows = []) {
+  const f = flow.replace(/\s+/g,' '), w = [];
+  const mNo = f.match(/(?:invoice|inv|bill|voucher|document|debit\s*note|credit\s*note|challan)\s*(?:no|number|num|#)\s*\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-.]*)/i);
+  const mDt = f.match(/(?:invoice|bill|voucher|document|inv\.?)\s*date\s*[:\-]?\s*([0-9A-Za-z][0-9A-Za-z\s\-\/.,]{5,22})/i) || f.match(/\bdate\s*[:\-]\s*([0-9A-Za-z][0-9A-Za-z\s\-\/.,]{5,22})/i);
+  const date = mDt ? parseDate(mDt[1]) : '', dn = (f.match(/Delivery\s*(?:No|Note)\.?\s*:?\s*([A-Z0-9-]+)/i)||[])[1]||'';
+  const gts = [...f.matchAll(/(grand\s*total|net\s*(?:amount|payable)|total\s*(?:amount|payable|invoice\s*value)|invoice\s*(?:total|value)|amount\s*payable)\s*:?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d+)?)/gi)], gm = gts.length ? gts[gts.length-1] : null;
+  const bi = rows.findIndex(r=>/bill(?:ed)?\s*to|buyer|customer\s*name|sold\s*to|invoice\s*to|party\s*name/i.test(r.map(c=>c.s).join(' ')));
+  let nm = ''; if (bi>=0) { const inl = rows[bi].map(c=>c.s).join(' ').match(/(?:bill(?:ed)?\s*to|buyer|customer\s*name|sold\s*to|invoice\s*to|party\s*name)\s*[:\-]\s*(.+)/i); nm = inl ? inl[1].trim() : ((rows[bi+1]||[])[0]?.s||''); }
+  const all = f.match(new RegExp(GST.source,'g'))||[], gstin = bi>=0 ? (lines.slice(bi).join(' ').match(GST)||[])[0]||'' : (all.find(g=>g!==all[0])||'');
+  const t = readTable(rows); let items = t ? t.items : [];
+  if (!items.length) items = lines.map(l=>l.match(ITEM)).filter(Boolean).map(m=>({sno:+m[1],desc:m[2],mrp:num(m[3]),qty:num(m[4]),pairs:num(m[5]),rate:num(m[6]),disc:num(m[7]),uom:m[8],taxable:num(m[9]),gst:num(m[10])}));
+  const tl = lines.map(l=>l.match(/^Total\s+([\d,.]+)\s+([\d,.]+)\s+([\d,.]+)$/)).find(Boolean), tt = t?.total, sum = k => items.reduce((s,x)=>s+x[k],0);
+  const pairs = tt?.pairs || (tl?num(tl[2]):0) || sum('pairs'), taxable = tt?.taxable || (tl?num(tl[3]):0) || sum('taxable');
+  if (f.length<30) w.push('No text found in this PDF. It may be a scan. Please type the details in.');
+  else { if (!mNo) w.push('Invoice number not found. Please type it in.'); if (!date) w.push('Invoice date not found. Please choose it.'); if (!gm) w.push('Grand total not found. Please type it in.'); if (!nm) w.push('Customer name not found. Please pick the dealer.'); }
+  if (f.length>=30) { if (!items.length) w.push('No article lines could be read from this PDF.');
+    else if (tt||tl) { if (Math.abs(sum('pairs')-pairs)>0.5) w.push(`Article pairs (${sum('pairs')}) do not match the invoice total (${pairs}).`); if (taxable && Math.abs(sum('taxable')-taxable)>1) w.push('Article amounts do not add up to the invoice taxable total.'); } }
+  return {invoice_no:mNo?mNo[1]:'', invoice_date:date, delivery_no:/^-+$/.test(dn)?'':dn, bill_name:nm, gstin, units:pairs, amount:gm?num(gm[2]):0, taxable, items, warnings:w, flow:f, doc_type:(rows[0]?.[0]?.s||'').trim(), seller:(rows[1]?.[0]?.s||'').trim()};
+}
+function matchDealer(p) {
+  const key = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,''), T = key(p.bill_name), A = key(p.flow);
+  let d = p.gstin && dealers.find(x=>x.gstin===p.gstin); if (d) return [d,'GSTIN'];
+  d = T && dealers.find(x=>key(x.name)===T); if (d) return [d,'name'];
+  d = [...dealers].sort((a,b)=>b.name.length-a.name.length).find(x=>key(x.name).length>8&&A.includes(key(x.name))); if (d) return [d,'name found in the invoice'];
+  const tok = s => new Set(String(s||'').toUpperCase().split(/[^A-Z0-9]+/).filter(w=>w.length>2)), a = tok(p.bill_name); let best = null, sc = 0;
+  dealers.forEach(x=>{ const b = tok(x.name), s = [...a].filter(w=>b.has(w)).length/Math.max(a.size,b.size,1); if (s>sc) { sc=s; best=x; } });
+  return best&&sc>=0.6 ? [best,'similar name'] : [null,''];
+}
+async function importPdf(e) {
+  const file = e.target.files[0]; e.target.value=''; if (!file) return; toast('Reading invoice…');
+  try { const r = await readPdf(file), p = parseInvoice(r.flow, r.lines, r.rows); p.file = file; reviewInvoice(p); }
+  catch (err) { toast('Could not open this PDF: '+err.message); }
+}
+function reviewInvoice(p) {
+  const [d, how] = matchDealer(p);
+  $('#drawerBody').innerHTML = `<h3 style="font-size:24px">Review invoice</h3><p class="muted">Check what was read from the PDF, choose a transporter, then save.</p>${p.via?`<p class="muted">Read with ${p.via}.${p.note?' '+esc(p.note):''}</p>`:''}${p.doc_type?`<p class="muted"><b>${esc(p.doc_type)}</b>${p.seller?' · from '+esc(p.seller):''}</p>`:''}${p.warnings.map(x=>`<p class="warn">${esc(x)}</p>`).join('')}
+  <div class="form"><label>Invoice number<input id="rNo" value="${esc(p.invoice_no)}"></label><label>Invoice date<input id="rDt" type="date" value="${p.invoice_date}"></label>
+  <label>Dealer<select id="rDl"><option value="">Select dealer</option>${p.bill_name?`<option value="__new" ${d?'':'selected'}>+ Create new dealer: ${esc(p.bill_name)}</option>`:''}${dealers.map(x=>`<option value="${x.id}" ${d&&x.id===d.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
+  <small class="${d?'muted':'err'}">${d?'Matched by '+how+'.':'No existing dealer matches. A new dealer will be created from the bill-to details. Change this if it is wrong.'}</small>
+  <label id="newD" hidden>Transit days for the new dealer<input id="rTd" type="number" min="1" value="3"></label>
+  <div class="grid2"><label>Total pairs<input id="rU" type="number" value="${p.units}"></label><label>Amount (₹)<input id="rA" type="number" step="0.01" value="${p.amount}"></label></div>
+  <label>Assign transporter<select id="rTr"><option value="">Assign later</option>${transporters.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label><small class="muted" id="rExp"></small></div>
+  ${itemsHtml({items:p.items})}<button class="btn primary" id="rSave" style="margin-top:14px">Save invoice</button>`;
+  const upd = () => { const v = $('#rDl').value, dd = dealers.find(x=>x.id===v); $('#newD').hidden = v!=='__new'; const days = v==='__new' ? +$('#rTd').value||3 : dd?.transit_days||3, dt = $('#rDt').value;
+    if (dt) { const x = new Date(dt+'T00:00'); x.setDate(x.getDate()+days); $('#rExp').textContent = 'Expected delivery: '+fmt(x.toISOString().slice(0,10)); } };
+  ['rDl','rDt','rTd'].forEach(id=>$('#'+id).addEventListener('input',upd)); upd(); $('#rSave').onclick = () => saveReview(p, how); $('#drawer').hidden = false;
+}
+async function saveReview(p, how) {
+  const no = $('#rNo').value.trim(), dt = $('#rDt').value, dv = $('#rDl').value; if (!no||!dt||!dv) return toast('Invoice number, date and dealer are required.');
+  if (invoices.some(x=>x.invoice_no===no)) return toast('This invoice number is already in the system.');
+  $('#rSave').disabled = true; let d = dealers.find(x=>x.id===dv);
+  if (dv==='__new') { const n = Math.max(0,...dealers.map(x=>+((x.code||'').match(/^D(\d+)$/)||[0,0])[1]))+1;
+    const r = await sb.from('dealers').insert({code:'D'+String(n).padStart(3,'0'),name:p.bill_name,gstin:p.gstin||null,transit_days:+$('#rTd').value||3}).select().single();
+    if (r.error) { $('#rSave').disabled=false; return toast('Could not create dealer: '+r.error.message); } d = r.data; }
+  else if (p.gstin && !d.gstin) await sb.from('dealers').update({gstin:p.gstin}).eq('id',d.id);
+  const path = await upload(p.file, no.replace(/[^\w-]/g,'-'), 'invoice'), tr = $('#rTr').value, e = new Date(dt+'T00:00'); e.setDate(e.getDate()+(d.transit_days||3));
+  const r = await sb.from('invoices').insert({invoice_no:no,invoice_date:dt,amount:+$('#rA').value||null,units:+$('#rU').value||null,dealer_id:d.id,expected_date:e.toISOString().slice(0,10),suggested_transporter_id:d.default_transporter_id,transporter_id:tr||null,status:tr?'assigned':'imported',items:p.items,source:'pdf',invoice_pdf:path,delivery_no:p.delivery_no||null}).select().single();
+  if (r.error) { $('#rSave').disabled=false; return toast('Could not save: '+r.error.message); }
+  const actor = me.name||'HQ'; await sb.from('activity_log').insert({invoice_id:r.data.id,actor,action:'Invoice imported from PDF'});
+  if (tr) await sb.from('activity_log').insert({invoice_id:r.data.id,actor,action:'Assigned to '+tName(tr)});
+  toast('Invoice saved'); await refresh(); closeDrawer(); if (!tr) openInvoice(r.data.id);
+}
+const itemsHtml = i => (i.items&&i.items.length) ? `<h4>Articles</h4><div style="overflow-x:auto"><table class="items"><tr><th>Article</th><th>Qty</th><th>Pairs</th><th>Rate</th><th>Amount</th></tr>${i.items.map(x=>`<tr><td>${esc(x.desc)}</td><td>${x.qty} ${esc(x.uom||'')}</td><td>${x.pairs}</td><td>${inr(x.rate)}</td><td>${inr(x.taxable)}</td></tr>`).join('')}</table></div>` : '';
+const erpPanel = () => `<div class="panel"><h3>ERP integration (API)</h3><p class="muted">When your ERP creates an invoice it sends it here automatically. Use this once the ERP endpoint is ready; PDF upload keeps working meanwhile.</p>
+<p><b>POST</b> ${location.origin}/api/invoice<br>Header: <code>x-api-key: YOUR_ERP_API_KEY</code></p><pre class="code">{
+  "invoice_no": "JL/26-27/6617",
+  "invoice_date": "2026-11-23",
+  "dealer_name": "MARUTHI ENTERPRISES, KOTTARAKKARA",
+  "dealer_gstin": "32AAIFM1585E1ZH",
+  "units": 102, "amount": 36825.00,
+  "delivery_no": "O1008226",
+  "items": [{"desc":"FOOTWEAR JM1291 GENTS BLCK CASE BLCK 06X10","qty":2,"pairs":36,"rate":364,"taxable":12710.88}]
+}</pre><p class="muted">You can also send an array in "invoices". Existing invoice numbers are skipped, and unknown dealers are created automatically.</p></div>`;
 function mas() {
   $('#title').textContent = 'Masters';
   $('#actions').innerHTML = `<label class="btn">Import transporters<input type="file" accept=".csv" hidden id="impT"></label><label class="btn">Import dealers<input type="file" accept=".csv" hidden id="impD"></label>`;
   $('#view').innerHTML = `<div class="panel"><h3>Transporters (${transporters.length})</h3><table><tr><th>Name</th><th>Contact</th><th>Phone</th><th>Email</th></tr>${transporters.map(t=>`<tr><td>${esc(t.name)}</td><td>${esc(t.contact)}</td><td>${esc(t.phone)}</td><td>${esc(t.email)}</td></tr>`).join('')}</table></div>
   <div class="panel"><h3>Dealers (${dealers.length})</h3><table><tr><th>Code</th><th>Name</th><th>City</th><th>Transit days</th><th>Default transporter</th></tr>${dealers.map(d=>`<tr><td>${esc(d.code)}</td><td>${esc(d.name)}</td><td>${esc(d.city)}, ${esc(d.state)}</td><td>${d.transit_days}</td><td>${esc(tName(d.default_transporter_id))}</td></tr>`).join('')}</table></div>`;
+  $('#view').insertAdjacentHTML('beforeend', erpPanel());
   $('#impT').onchange = async e => { const r=await readCSV(e); if(!r) return; const {error}=await sb.from('transporters').insert(r.map(x=>({name:x.name,contact:x.contact,phone:x.phone,email:x.email}))); toast(error?error.message:'Transporters imported'); refresh(); };
-  $('#impD').onchange = async e => { const r=await readCSV(e); if(!r) return; const {error}=await sb.from('dealers').upsert(r.map(x=>({code:x.code,name:x.name,city:x.city,state:x.state,transit_days:+x.transit_days||3,default_transporter_id:transporters.find(t=>t.name===x.default_transporter)?.id||null})),{onConflict:'code'}); toast(error?error.message:'Dealers imported'); refresh(); };
+  $('#impD').onchange = async e => { const r=await readCSV(e); if(!r) return; const {error}=await sb.from('dealers').upsert(r.map(x=>({code:x.code,name:x.name,city:x.city,state:x.state,...(x.gstin?{gstin:x.gstin}:{}),transit_days:+x.transit_days||3,default_transporter_id:transporters.find(t=>t.name===x.default_transporter)?.id||null})),{onConflict:'code'}); toast(error?error.message:'Dealers imported'); refresh(); };
 }
 sb.auth.getSession().then(({data})=>data.session&&boot());
