@@ -17,8 +17,9 @@ HQ approves / rejects POD in app ──> /api/notify ──> WhatsApp to transpo
 |---|---|
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | already set for the ERP endpoint |
 | `ZENTER_API_KEY` | any long random string. Put the same value in the Zenter API Call headers. (If missing, `ERP_API_KEY` is used.) |
-| `ZENTER_TRIGGER_URL` | the URL Zenter shows for the workflow's **External Trigger** (starts the journey on assignment) |
-| `ZENTER_TRIGGER_TOKEN` | optional, if the trigger URL needs a bearer token |
+| `ZENTER_TRIGGER_URL` | `https://api.zenter.ai/api/external-triggers/triggerFlow` |
+| `ZENTER_FLOW_KEY` | `dms_transporter_journey` (shown by Zenter when the workflow is started) |
+| `ZENTER_ORG_API_KEY` | Zenter **organisation API key**, sent as the `x-api-key` header (not the same as `ZENTER_API_KEY`, which protects our own endpoint) |
 | `ZENTER_NOTIFY_URL` | optional second small Zenter flow that just sends one WhatsApp message (used for T7 "POD rejected" and T8 "Closed") |
 
 3. App > Masters: enter each transporter's **WhatsApp number** (country code + number, e.g. `919876543210`).

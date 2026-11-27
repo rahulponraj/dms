@@ -8,8 +8,9 @@ const J = require('../journey-core.js');
 
 async function callZenter(url, payload) {
   if (!url) return { sent: false, reason: 'Zenter URL not configured yet' };
-  const h = { 'Content-Type': 'application/json' }; if (process.env.ZENTER_TRIGGER_TOKEN) h.Authorization = 'Bearer ' + process.env.ZENTER_TRIGGER_TOKEN;
-  try { const r = await fetch(url, { method: 'POST', headers: h, body: JSON.stringify(payload) }); return { sent: r.ok, http: r.status }; }
+  // Zenter authenticates external triggers with the organisation API key in the x-api-key header.
+  const h = { 'Content-Type': 'application/json' }; const k = process.env.ZENTER_ORG_API_KEY || process.env.ZENTER_TRIGGER_TOKEN; if (k) h['x-api-key'] = k;
+  try { const r = await fetch(url, { method: 'POST', headers: h, body: JSON.stringify(payload) }); let detail = ''; if (!r.ok) detail = String(await r.text()).slice(0, 200); return { sent: r.ok, http: r.status, detail }; }
   catch (e) { return { sent: false, reason: e.message }; }
 }
 
@@ -23,7 +24,7 @@ module.exports = async (req, res) => {
     if (b.kind === 'assigned' && !inv.transporter_phone) return res.status(422).json({ error: 'The transporter has no WhatsApp number yet. Add it in Masters.' });
     const r = J.applyHQ(inv, b.kind, b); if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
     // Zenter External Trigger format: phone (required), action "start", variables (become {{invoice_no}} etc. in the flow), event_id (makes retries safe)
-    const payload = { phone: String(inv.transporter_phone || '').replace(/\D/g, ''), action: 'start', event_id: inv.id + ':' + b.kind + ':' + Date.now(),
+    const payload = { flow_key: process.env.ZENTER_FLOW_KEY || 'dms_transporter_journey', phone: String(inv.transporter_phone || '').replace(/\D/g, ''), action: 'start', event_id: inv.id + ':' + b.kind + ':' + Date.now(),
       variables: { invoice_no: inv.invoice_no, transporter: inv.transporter_name, dealer: inv.dealer, city: inv.city, units: inv.units, expected_date: inv.expected_date, message: r.messages[0].body, kind: b.kind, note: b.note || '' } };
     const z = await callZenter(b.kind === 'assigned' ? process.env.ZENTER_TRIGGER_URL : process.env.ZENTER_NOTIFY_URL, payload);
     await L.persist(inv, { messages: r.messages, log: [{ actor: admin.name, action: z.sent ? 'WhatsApp sent: ' + r.messages[0].kind : 'WhatsApp queued (Zenter not connected): ' + r.messages[0].kind, note: null }] });
