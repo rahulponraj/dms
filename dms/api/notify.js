@@ -22,7 +22,9 @@ module.exports = async (req, res) => {
     const inv = await L.findInvoice({ invoice_id: b.invoice_id }); if (!inv) return res.status(404).json({ error: 'Invoice not found' });
     if (b.kind === 'assigned' && !inv.transporter_phone) return res.status(422).json({ error: 'The transporter has no WhatsApp number yet. Add it in Masters.' });
     const r = J.applyHQ(inv, b.kind, b); if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
-    const payload = { invoice_no: inv.invoice_no, phone: inv.transporter_phone, transporter: inv.transporter_name, dealer: inv.dealer, city: inv.city, units: inv.units, expected_date: inv.expected_date, message: r.messages[0].body, kind: b.kind };
+    // Zenter External Trigger format: phone (required), action "start", variables (become {{invoice_no}} etc. in the flow), event_id (makes retries safe)
+    const payload = { phone: String(inv.transporter_phone || '').replace(/\D/g, ''), action: 'start', event_id: inv.id + ':' + b.kind + ':' + Date.now(),
+      variables: { invoice_no: inv.invoice_no, transporter: inv.transporter_name, dealer: inv.dealer, city: inv.city, units: inv.units, expected_date: inv.expected_date, message: r.messages[0].body, kind: b.kind, note: b.note || '' } };
     const z = await callZenter(b.kind === 'assigned' ? process.env.ZENTER_TRIGGER_URL : process.env.ZENTER_NOTIFY_URL, payload);
     await L.persist(inv, { messages: r.messages, log: [{ actor: admin.name, action: z.sent ? 'WhatsApp sent: ' + r.messages[0].kind : 'WhatsApp queued (Zenter not connected): ' + r.messages[0].kind, note: null }] });
     res.status(200).json({ ok: true, sent: z.sent, zenter: z });
