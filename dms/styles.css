@@ -73,3 +73,15 @@ tr.crow{cursor:pointer}tr.crow:hover td{background:#f8fafb}small.muted{font-size
 }
 .warn{background:#fff4d6;color:#7a5200;border-radius:8px;padding:8px 12px;margin:8px 0;font-size:13px}.form label{display:grid;gap:4px;font-size:13px;color:var(--mut)}.form label[hidden]{display:none}table.items{font-size:13px}code{background:#eef1f4;padding:1px 6px;border-radius:5px}pre.code{background:var(--ink);color:#d7e6ef;padding:14px;border-radius:8px;overflow-x:auto;font-size:12px}
 .drawer.center{justify-content:center;align-items:center}.modal{background:#fff;border-radius:14px;padding:16px;width:min(760px,94vw);max-height:92vh;overflow:auto;display:grid;gap:12px}.modal img{width:100%;border:1px solid var(--line);border-radius:10px}.mbtns{display:flex;gap:8px;flex-wrap:wrap}.mbtns .btn{flex:1;min-width:110px}
+
+/* ---- WhatsApp journey ---- */
+.pill.rejected{background:#fbe0e0;color:var(--red)}
+.chat{display:grid;gap:8px;background:#e9efe6;border-radius:var(--r);padding:12px;max-height:340px;overflow:auto;margin:8px 0 14px}
+.bub{max-width:86%;padding:7px 11px;border-radius:10px;font-size:13.5px;line-height:1.4;box-shadow:0 1px 1px #0001}.bub small{display:block;font-size:11px;color:var(--mut);margin-bottom:2px}
+.bub.out{background:#fff;justify-self:start;border-top-left-radius:2px}.bub.in{background:#d9fdd3;justify-self:end;border-top-right-radius:2px}.att{font-size:12px;color:var(--teal)}
+.phone{border:2px dashed var(--amber);border-radius:var(--r);padding:12px 14px;margin:14px 0;display:grid;gap:8px;background:#fffbf0}.phone h4{margin:0}.phone p{margin:0}.row2{display:flex;gap:8px;flex-wrap:wrap}
+.stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.stage{text-align:left;background:var(--bg);border:0;border-radius:var(--r);padding:12px 14px;font:inherit;color:inherit;cursor:pointer;border-top:4px solid var(--teal);display:grid;gap:2px;position:relative}
+.stage:hover{box-shadow:0 6px 16px #10243a18}.stage b{font:700 28px 'Bricolage Grotesque'}.stage span{font-size:13px}.stage small{color:var(--mut);font-size:12px}.stage.warnc{border-top-color:var(--red)}
+.stage .sn{position:absolute;right:10px;top:8px;width:22px;height:22px;border-radius:50%;background:var(--teal);color:#fff;font-size:12px;display:grid;place-items:center}.stage.warnc .sn{background:var(--red)}
+img.map{width:100%;border:1px solid var(--line);border-radius:10px}.wa{display:flex;gap:6px;align-items:center}.wa input{min-width:150px}

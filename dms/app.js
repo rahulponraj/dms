@@ -8,7 +8,8 @@ const due = i => i.revised_date || i.expected_date;
 const overdue = i => !['delivered','closed'].includes(i.status) && due(i) && due(i) < today();
 const dName = id => dealers.find(d=>d.id===id)?.name || '—', tName = id => transporters.find(t=>t.id===id)?.name || '—';
 const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const pill = i => overdue(i) ? `<span class="pill overdue">Overdue</span>` : `<span class="pill ${i.status}">${STEPS.find(s=>s[0]===i.status)[1]}</span>`;
+const LABEL = {...Object.fromEntries(STEPS), rejected:'Rejected by transporter'};
+const pill = i => i.status==='rejected' ? `<span class="pill rejected">Rejected by transporter</span>` : overdue(i) ? `<span class="pill overdue">Overdue</span>` : `<span class="pill ${i.status}">${LABEL[i.status]||i.status}</span>`;
 
 $('#loginBtn').onclick = async () => {
   const { error } = await sb.auth.signInWithPassword({ email: $('#email').value, password: $('#pass').value });
@@ -25,7 +26,7 @@ async function boot() {
   if (!p) { $('#loginErr').textContent = pe ? 'Could not load your profile: ' + pe.message : 'Your account has no role yet. Ask HQ to set it up.'; return; }
   me = p; $('#login').hidden = true; $('#app').hidden = false;
   $('#who').textContent = `${p.name || user.email} · ${p.role === 'admin' ? 'HQ' : 'Transporter'}${sb.isDemo ? ' · DEMO' : ''}`;
-  const nav = p.role === 'admin' ? [['dash','Dashboard',''],['inv','All invoices',''],['inv','POD review','pod'],['mas','Masters','']] : [['tdash','Dashboard',''],['inv','New requests','await'],['inv','All deliveries','']];
+  const nav = p.role === 'admin' ? [['dash','Dashboard',''],['inv','All invoices',''],['inv','POD review','pod'],['journey','WhatsApp journey',''],['mas','Masters','']] : [['tdash','Dashboard',''],['inv','New requests','await'],['inv','All deliveries','']];
   $('#nav').innerHTML = nav.map(n=>`<button data-t="${n[0]}" data-p="${n[2]}">${n[1]}</button>`).join('');
   $('#nav').onclick = e => e.target.dataset.t && go(e.target.dataset.t, e.target.dataset.p);
   $('#view').onclick = e => { const el = e.target.closest('[data-drill]'); if (el) drill(el.dataset.drill, {t:el.dataset.t, d:el.dataset.d}); };
@@ -49,6 +50,7 @@ const open_ = i => !['delivered','closed'].includes(i.status);
 const dCity = id => dealers.find(d=>d.id===id)?.city || '';
 const F = {
   '':{l:'All invoices',f:()=>true}, assign:{l:'Needs assignment',f:i=>i.status==='imported'}, await:{l:'Awaiting acceptance',f:i=>i.status==='assigned'},
+  trej:{l:'Rejected by transporter',f:i=>i.status==='rejected'}, silent:{l:'No-reply alerts',f:i=>i.escalated&&open_(i)},
   progress:{l:'In progress',f:i=>['accepted','dispatched','in_transit'].includes(i.status)&&!overdue(i)}, overdue:{l:'Overdue',f:overdue},
   late1:{l:'Overdue 1–2 days',f:i=>overdue(i)&&late(i)<=2}, late3:{l:'Overdue 3–5 days',f:i=>overdue(i)&&late(i)>=3&&late(i)<=5}, late6:{l:'Overdue 6+ days',f:i=>overdue(i)&&late(i)>=6},
   delayed:{l:'Delay reported',f:i=>i.delay_reason&&open_(i)}, pod:{l:'POD to review',f:i=>i.pod_status==='pending'},
@@ -68,7 +70,7 @@ function go(t,p) {
   if (p!==undefined) filter = {q:'',s:p,t:'',d:''};
   tab = t; const bs = [...document.querySelectorAll('#nav button')];
   const m = bs.find(b=>b.dataset.t===t&&(t!=='inv'||b.dataset.p===filter.s)) || bs.find(b=>b.dataset.t===t); bs.forEach(b=>b.classList.toggle('on',b===m));
-  $('#actions').innerHTML = ''; ({dash,tdash,inv,mas})[t]();
+  $('#actions').innerHTML = ''; ({dash,tdash,inv,mas,journey})[t]();
 }
 async function refresh() { await load(); go(tab); }
 function bindRows() { document.querySelectorAll('tr.row').forEach(r=>r.onclick=()=>openInvoice(r.dataset.id)); }
@@ -110,11 +112,11 @@ function dash() {
   const perf = transporters.map(t=>{const l=invoices.filter(i=>i.transporter_id===t.id), s=stat(l);return {id:t.id,label:t.name,d:s.done,a:l.filter(open_).length-s.overdue,o:s.overdue,p:pc(s.ontime)}}).filter(p=>p.d+p.a+p.o).sort((a,b)=>(b.d+b.a+b.o)-(a.d+a.a+a.o)).slice(0,8);
   const st = {}; invoices.filter(open_).forEach(i=>{const s=dealers.find(d=>d.id===i.dealer_id)?.state||'Unknown'; st[s]=(st[s]||0)+1;});
   $('#view').innerHTML = `<div class="snap" id="snap">${snapHead('HQ overview')}
-  <div class="kpis">${kpi('Needs assignment',c('assign'),'var(--blue)','assign')}${kpi('Awaiting acceptance',c('await'),'#7a5cd6','await')}${kpi('In progress',c('progress'),'var(--teal)','progress')}${kpi('Overdue',c('overdue'),'var(--red)','overdue')}${kpi('POD to review',c('pod'),'var(--amber)','pod')}${kpi('Closed',c('closed'),'var(--green)','closed')}</div>
+  <div class="kpis">${kpi('Needs assignment',c('assign'),'var(--blue)','assign')}${kpi('Awaiting acceptance',c('await'),'#7a5cd6','await')}${kpi('Rejected by transporter',c('trej'),'var(--red)','trej')}${kpi('In progress',c('progress'),'var(--teal)','progress')}${kpi('Overdue',c('overdue'),'var(--red)','overdue')}${kpi('No-reply alerts',c('silent'),'#c0392b','silent')}${kpi('POD to review',c('pod'),'var(--amber)','pod')}${kpi('Closed',c('closed'),'var(--green)','closed')}</div>
   <div class="kpis">${ins('On-time delivery',pc(S.ontime),'of delivered invoices')}${ins('Avg delivery time',S.avg==null?'—':S.avg+' days','invoice to delivery')}${ins('Value in transit',inr(S.value),'open invoices')}${ins('Delivered this month',thisMonth,'invoices')}</div>
   <div class="charts"><div class="panel"><h3>Transporter workload</h3>${stack(perf)}</div><div class="panel"><h3>Deliveries per month</h3>${cols(M.labels,M.vals,'var(--teal)')}</div>
   <div class="panel"><h3>Overdue ageing</h3>${ageing(c)}</div><div class="panel"><h3>Open invoices by state</h3>${hbars(Object.entries(st).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([s,n])=>({label:s,n,c:'var(--blue)'})))}</div></div></div>
-  <div class="panel" style="margin-top:18px"><h3>Needs attention</h3>${table(invoices.filter(i=>overdue(i)||i.pod_status==='pending').sort((a,b)=>late(b)-late(a)).slice(0,10))}<p><button class="link" data-drill="overdue">View all overdue →</button></p></div>
+  <div class="panel" style="margin-top:18px"><h3>Needs attention</h3>${table(invoices.filter(i=>overdue(i)||i.pod_status==='pending'||i.status==='rejected'||(i.escalated&&open_(i))).sort((a,b)=>late(b)-late(a)).slice(0,10))}<p><button class="link" data-drill="overdue">View all overdue →</button></p></div>
   <div class="panel" id="feed"><h3>Recent activity</h3><p class="muted">Loading…</p></div>`;
   bindRows(); feed();
 }
@@ -161,10 +163,13 @@ function inv() {
 async function openInvoice(id) {
   const i = invoices.find(x=>x.id===id), admin = me.role==='admin';
   const { data: log } = await sb.from('activity_log').select('*').eq('invoice_id',id).order('created_at',{ascending:false});
+  const { data: msgs } = admin ? await sb.from('messages').select('*').eq('invoice_id',id).order('created_at',{ascending:true}) : {data:[]};
   const idx = STEPS.findIndex(s=>s[0]===i.status), late = overdue(i);
   const link = async (path,label) => { if(!path) return '—'; const {data}=await sb.storage.from('docs').createSignedUrl(path,3600); return `<a class="link" target="_blank" href="${data?.signedUrl}">${label}</a>`; };
   let act = '';
-  if (admin && ['imported','assigned'].includes(i.status)) act += `<div class="form"><h4>Assign transporter</h4>${i.suggested_transporter_id?`<span class="muted">Dealer\'s usual transporter: ${esc(tName(i.suggested_transporter_id))}</span>`:''}<select id="aT"><option value="">Select transporter</option>${transporters.map(t=>`<option value="${t.id}" ${t.id===i.transporter_id?'selected':''}>${esc(t.name)}</option>`).join('')}</select><button class="btn primary" onclick="assign('${id}')">Confirm assignment</button></div>`;
+  if (admin && i.status==='rejected') act += `<p class="warn"><b>Rejected by ${esc(tName(i.transporter_id))}</b>${i.reject_reason?': '+esc(i.reject_reason):''}. Choose another transporter below; they will get the WhatsApp request straight away.</p>`;
+  if (admin && i.escalated && open_(i)) act += `<p class="warn"><b>No-reply alert.</b> ${esc(i.escalation_note||'The transporter did not answer the reminder.')} Call them, then <button class="link" onclick="clearAlert('${id}')">mark as handled</button>.</p>`;
+  if (admin && ['imported','assigned','rejected'].includes(i.status)) act += `<div class="form"><h4>${i.status==='rejected'?'Reassign':'Assign'} transporter</h4>${i.suggested_transporter_id?`<span class="muted">Dealer\'s usual transporter: ${esc(tName(i.suggested_transporter_id))}</span>`:''}<select id="aT"><option value="">Select transporter</option>${transporters.map(t=>`<option value="${t.id}" ${t.id===i.transporter_id?'selected':''}>${esc(t.name)}</option>`).join('')}</select><button class="btn primary" onclick="assign('${id}')">Assign and send on WhatsApp</button></div>`;
   if (admin && i.pod_status==='pending') act += `<div class="form"><h4>Review proof of delivery</h4><input id="pN" placeholder="Note (required if rejecting)"><div style="display:flex;gap:8px"><button class="btn primary" onclick="podDecide('${id}',true)">Approve and close</button><button class="btn danger" onclick="podDecide('${id}',false)">Reject</button></div></div>`;
   if (!admin) {
     if (i.status==='assigned') act += `<div class="form"><h4>Review invoice</h4><textarea id="disc" placeholder="Report a discrepancy in goods received (optional)"></textarea><button class="btn primary" onclick="step('${id}',{status:'accepted',discrepancy:$('#disc').value||null},'Accepted invoice')">Accept invoice</button></div>`;
@@ -175,10 +180,59 @@ async function openInvoice(id) {
   $('#drawerBody').innerHTML = `<h3 style="font-size:26px">${esc(i.invoice_no)}</h3><p class="muted">${esc(dName(i.dealer_id))} · ₹${Number(i.amount||0).toLocaleString('en-IN')}</p>
   <div class="route">${STEPS.map((s,n)=>`<div class="stop ${n<=idx?'done':''} ${n===idx?'now':''} ${late?'late':''}"><i></i>${s[1]}</div>`).join('')}</div>
   <div class="grid2"><div><span>Invoice date</span>${fmt(i.invoice_date)}</div><div><span>Expected delivery</span>${fmt(i.expected_date)}</div><div><span>Revised date</span>${fmt(i.revised_date)}</div><div><span>Transporter</span>${esc(tName(i.transporter_id))}</div><div><span>LR number</span>${esc(i.lr_no||'—')}</div><div><span>LR document</span>${await link(i.lr_url,'Open LR')}</div><div><span>POD</span>${await link(i.pod_url,'Open POD')} ${i.pod_status!=='none'?`(${i.pod_status})`:''}</div><div><span>Status</span>${pill(i)}</div>${i.invoice_pdf?`<div><span>Invoice PDF</span>${await link(i.invoice_pdf,'Open invoice')}</div>`:''}</div>
-  ${itemsHtml(i)}${i.delay_reason?`<p><b>Delay:</b> ${esc(i.delay_reason)}</p>`:''}${i.discrepancy?`<p><b>Discrepancy:</b> ${esc(i.discrepancy)}</p>`:''}${i.pod_note?`<p><b>POD note:</b> ${esc(i.pod_note)}</p>`:''}${act}
+  ${itemsHtml(i)}${i.delay_reason?`<p><b>Delay:</b> ${esc(i.delay_reason)}</p>`:''}${i.discrepancy?`<p><b>Discrepancy:</b> ${esc(i.discrepancy)}</p>`:''}${i.pod_note?`<p><b>POD note:</b> ${esc(i.pod_note)}</p>`:''}${act}${admin?chatHtml(msgs):''}${admin&&sb.isDemo?simHtml(i):''}
   <h4>Activity</h4><div class="log">${(log||[]).map(l=>`<div><b>${esc(l.action)}</b> · ${esc(l.actor)}<br>${new Date(l.created_at).toLocaleString('en-IN')}${l.note?'<br>'+esc(l.note):''}</div>`).join('')||'No activity yet.'}</div>`;
   $('#drawer').hidden = false;
 }
+/* ---------- WhatsApp: chat view, HQ notify, demo simulator ---------- */
+const hhmm = t => new Date(t).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
+function chatHtml(list) {
+  const T = JourneyCore.TEMPLATES;
+  return `<h4>WhatsApp conversation</h4><div class="chat">${(list||[]).length ? list.map(m=>`<div class="bub ${m.direction}"><small>${m.direction==='out'?'DMS ('+esc(m.kind)+' '+esc(T[m.kind]?.name||'')+')':'Transporter'} · ${hhmm(m.created_at)}</small><div>${esc(m.body).replace(/\n/g,'<br>')}${m.media_url?'<br><span class="att">📎 attachment</span>':''}</div></div>`).join('') : '<p class="muted">No WhatsApp messages yet. They appear here once the invoice is assigned.</p>'}</div>`;
+}
+/* HQ asks the backend to message the transporter (api/notify.js). In demo mode it is simulated here. */
+async function notify(id, kind, note) {
+  const i = invoices.find(x=>x.id===id);
+  if (sb.isDemo) {
+    const t = transporters.find(x=>x.id===i.transporter_id), r = JourneyCore.applyHQ({...i, dealer:dName(i.dealer_id), city:dCity(i.dealer_id)}, kind, {note});
+    await sb.from('messages').insert(r.messages.map(m=>({invoice_id:id, direction:m.direction, kind:m.kind, body:m.body})));
+    return {ok:true, sent:true, demo:true};
+  }
+  try {
+    const { data:{ session } } = await sb.auth.getSession();
+    const r = await fetch('/api/notify', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+session.access_token}, body:JSON.stringify({invoice_id:id, kind, note})});
+    const j = await r.json().catch(()=>({})); return r.ok ? j : {ok:false, error:j.error||('HTTP '+r.status)};
+  } catch (e) { return {ok:false, error:e.message}; }
+}
+async function clearAlert(id) { await sb.from('invoices').update({escalated:false,escalation_note:null}).eq('id',id); await sb.from('activity_log').insert({invoice_id:id,actor:me.name||'HQ',action:'Alert handled by HQ'}); toast('Alert cleared'); closeDrawer(); refresh(); }
+
+/* Demo simulator: plays the transporter's WhatsApp. It sends the SAME events the Zenter workflow sends to /api/journey,
+   through the same journey-core code, so the demo shows the real behaviour. */
+async function simEvent(id, event, data) {
+  const i = invoices.find(x=>x.id===id), r = JourneyCore.applyEvent({...i, dealer:dName(i.dealer_id), city:dCity(i.dealer_id)}, event, data, 'WhatsApp · '+tName(i.transporter_id));
+  if (!r.ok) return toast(r.error);
+  if (Object.keys(r.patch).length) await sb.from('invoices').update(r.patch).eq('id',id);
+  for (const l of r.log) await sb.from('activity_log').insert({invoice_id:id,actor:l.actor,action:l.action,note:l.note||null});
+  if (r.messages.length) await sb.from('messages').insert(r.messages.map(m=>({invoice_id:id,direction:m.direction,kind:m.kind,body:m.body,media_url:m.media_url||null})));
+  toast('Transporter replied on WhatsApp'); await load(); openInvoice(id); if (['dash','journey','inv'].includes(tab)) go(tab);
+}
+async function simStatusCheck(id) {
+  const i = invoices.find(x=>x.id===id), m = JourneyCore.render('T3',{...i, dealer:dName(i.dealer_id), city:dCity(i.dealer_id)});
+  await sb.from('messages').insert({invoice_id:id,direction:'out',kind:'T3',body:m.body}); toast('12 hours passed: status check sent'); await load(); openInvoice(id);
+}
+const simv = id => $('#'+id)?.value || '';
+function simHtml(i) {
+  const s = i.status, b = (label,fn,cls='') => `<button class="btn sm ${cls}" onclick="${fn}">${label}</button>`; let h = '';
+  if (s==='assigned') h = `<p>HQ's message arrived. The transporter taps a button:</p><div class="row2">${b('Accept',`simEvent('${i.id}','accepted')`,'primary')}${b('Reject',`simEvent('${i.id}','rejected',{reason:simv('sRj')})`,'danger')}</div><input id="sRj" placeholder="Reject reason (optional)">`;
+  else if (s==='accepted') h = `<p>Transporter dispatches and replies with the LR:</p><input id="sLr" placeholder="LR number, e.g. LR52871"><div class="row2">${b('Send LR + photo',`simEvent('${i.id}','lr',{lr_no:simv('sLr'),media_url:'lr/demo.pdf'})`,'primary')}</div>`;
+  else if (['dispatched','in_transit'].includes(s)) h = `<p>${b('Fast-forward 12h (status check)',`simStatusCheck('${i.id}')`)} then the transporter taps:</p><div class="row2">${b('In transit',`simEvent('${i.id}','in_transit')`)}${b('Delivered + POD',`simEvent('${i.id}','pod',{media_url:'pod/demo.pdf',excel_url:'pod/demo.xlsx'})`,'primary')}</div><input id="sDr" placeholder="Delay reason (Delayed button)"><input id="sDd" type="date" min="${today()}"><div class="row2">${b('Delayed + reason',`simEvent('${i.id}','delay',{reason:simv('sDr'),revised_date:simv('sDd')||undefined})`)}</div>`;
+  else if (s==='delivered') h = `<p>POD is with HQ. Approve or reject above to see the transporter's WhatsApp.</p>`;
+  else if (s==='rejected') h = `<p>Transporter rejected. Reassign above and the new transporter gets the request.</p>`;
+  else h = `<p class="muted">Journey complete.</p>`;
+  if (OPEN_S.includes(s)) h += `<div class="row2">${b('Simulate: no reply after reminder',`simEvent('${i.id}','no_reply',{step:'${s}'})`,'danger')}</div>`;
+  return `<div class="phone"><h4>📱 Demo: transporter's WhatsApp</h4><small class="muted">Presenting only. In production the transporter replies on their own phone and Zenter calls the same API.</small>${h}</div>`;
+}
+const OPEN_S = ['assigned','accepted','dispatched','in_transit','delivered'];
 function closeDrawer() { $('#drawer').hidden = true; }
 $('#drawer').onclick = e => e.target.id==='drawer' && closeDrawer();
 
@@ -186,14 +240,28 @@ async function step(id, patch, action, note) {
   const { error } = await sb.from('invoices').update(patch).eq('id',id);
   if (error) return toast('Could not save: '+error.message);
   await sb.from('activity_log').insert({invoice_id:id, actor:me.name||me.role, action, note:note||null});
-  toast('Saved'); closeDrawer(); refresh();
+  toast('Saved'); closeDrawer(); refresh(); return true;
 }
-const assign = id => !$('#aT').value ? toast('Select a transporter first.') : step(id,{transporter_id:$('#aT').value,status:'assigned'},'Assigned to '+tName($('#aT').value));
+/* Assign = save, then ask the backend to WhatsApp the transporter (this starts the Zenter workflow). */
+async function assign(id) {
+  const t = $('#aT').value; if (!t) return toast('Select a transporter first.');
+  const { error } = await sb.from('invoices').update({transporter_id:t,status:'assigned',reject_reason:null,escalated:false,escalation_note:null}).eq('id',id);
+  if (error) return toast('Could not save: '+error.message);
+  await sb.from('activity_log').insert({invoice_id:id, actor:me.name||'HQ', action:'Assigned to '+tName(t)});
+  const inv = invoices.find(x=>x.id===id); if (inv) inv.transporter_id = t;
+  const r = await notify(id,'assigned');
+  toast(r.ok ? (r.sent ? 'Assigned. WhatsApp request sent to '+tName(t) : 'Assigned. WhatsApp is queued: Zenter is not connected yet.') : 'Assigned, but WhatsApp failed: '+r.error);
+  closeDrawer(); refresh();
+}
 const delay = id => { const r=$('#dr').value,d=$('#dd').value; if(!r||!d) return toast('Add a reason and a revised date.'); step(id,{delay_reason:r,revised_date:d},'Delay reported',`${r} · new date ${d}`); };
 async function upload(file, id, kind) { const path=`${kind}/${id}-${Date.now()}-${file.name.replace(/[^\w.]/g,'_')}`; const {error}=await sb.storage.from('docs').upload(path,file); if(error){toast('Upload failed: '+error.message);return null;} return path; }
 async function dispatch(id) { const lr=$('#lr').value, f=$('#lrf').files[0]; if(!lr) return toast('Enter the LR number.'); const p = f ? await upload(f,id,'lr') : null; step(id,{lr_no:lr,lr_url:p,status:'dispatched'},'LR updated and dispatched',lr); }
 async function deliver(id) { const f=$('#pf').files[0]; if(!f) return toast('Choose the stamped POD file.'); const p=await upload(f,id,'pod'); if(p) step(id,{status:'delivered',pod_url:p,pod_status:'pending',pod_note:null},'Delivered, POD uploaded'); }
-function podDecide(id, ok) { const n=$('#pN').value; if(!ok&&!n) return toast('Add a note explaining the rejection.'); step(id, ok?{status:'closed',pod_status:'approved',pod_note:n||null}:{status:'in_transit',pod_status:'rejected',pod_note:n}, ok?'POD approved, invoice closed':'POD rejected', n); }
+async function podDecide(id, ok) {
+  const n=$('#pN').value; if(!ok&&!n) return toast('Add a note explaining the rejection.');
+  const done = await step(id, ok?{status:'closed',pod_status:'approved',pod_note:n||null}:{status:'in_transit',pod_status:'rejected',pod_note:n}, ok?'POD approved, invoice closed':'POD rejected', n);
+  if (done) { const r = await notify(id, ok?'pod_approved':'pod_rejected', n); if (!r.ok) toast('Saved, but the WhatsApp message failed: '+r.error); }
+}
 
 /* ---------- Masters + CSV import ---------- */
 function parseCSV(t) { const rows=[]; let r=[],c='',q=false; for(let k=0;k<t.length;k++){const ch=t[k]; if(q){ if(ch==='"'&&t[k+1]==='"'){c+='"';k++;} else if(ch==='"') q=false; else c+=ch; } else if(ch==='"') q=true; else if(ch===','){r.push(c);c='';} else if(ch==='\n'||ch==='\r'){ if(ch==='\r'&&t[k+1]==='\n')k++; r.push(c);c=''; if(r.some(x=>x.trim()))rows.push(r); r=[]; } else c+=ch; } if(c||r.length){r.push(c);rows.push(r);} const h=rows.shift().map(x=>x.trim().toLowerCase()); return rows.map(r=>Object.fromEntries(h.map((k,n)=>[k,(r[n]||'').trim()]))); }
@@ -344,10 +412,26 @@ const erpPanel = () => `<div class="panel"><h3>ERP integration (API)</h3><p clas
 function mas() {
   $('#title').textContent = 'Masters';
   $('#actions').innerHTML = `<label class="btn">Import transporters<input type="file" accept=".csv" hidden id="impT"></label><label class="btn">Import dealers<input type="file" accept=".csv" hidden id="impD"></label>`;
-  $('#view').innerHTML = `<div class="panel"><h3>Transporters (${transporters.length})</h3><table><tr><th>Name</th><th>Contact</th><th>Phone</th><th>Email</th></tr>${transporters.map(t=>`<tr><td>${esc(t.name)}</td><td>${esc(t.contact)}</td><td>${esc(t.phone)}</td><td>${esc(t.email)}</td></tr>`).join('')}</table></div>
+  $('#view').innerHTML = `<div class="panel"><h3>Transporters (${transporters.length})</h3><p class="muted">The WhatsApp number is where assignment requests go (country code + number, no spaces, e.g. 919876543210).</p><table><tr><th>Name</th><th>Contact</th><th>Phone</th><th>WhatsApp number</th></tr>${transporters.map(t=>`<tr><td>${esc(t.name)}</td><td>${esc(t.contact)}</td><td>${esc(t.phone)}</td><td><div class="wa"><input data-wa="${t.id}" value="${esc(t.whatsapp_no||'')}" placeholder="91XXXXXXXXXX" inputmode="numeric"><button class="btn sm" data-wasave="${t.id}">Save</button></div></td></tr>`).join('')}</table></div>
   <div class="panel"><h3>Dealers (${dealers.length})</h3><table><tr><th>Code</th><th>Name</th><th>City</th><th>Transit days</th><th>Default transporter</th></tr>${dealers.map(d=>`<tr><td>${esc(d.code)}</td><td>${esc(d.name)}</td><td>${esc(d.city)}, ${esc(d.state)}</td><td>${d.transit_days}</td><td>${esc(tName(d.default_transporter_id))}</td></tr>`).join('')}</table></div>`;
   $('#view').insertAdjacentHTML('beforeend', erpPanel());
-  $('#impT').onchange = async e => { const r=await readCSV(e); if(!r) return; const {error}=await sb.from('transporters').insert(r.map(x=>({name:x.name,contact:x.contact,phone:x.phone,email:x.email}))); toast(error?error.message:'Transporters imported'); refresh(); };
+  document.querySelectorAll('[data-wasave]').forEach(b=>b.onclick=async()=>{ const v=document.querySelector(`[data-wa="${b.dataset.wasave}"]`).value.replace(/\D/g,''); if(v&&v.length<10) return toast('Enter the full number with country code.'); const {error}=await sb.from('transporters').update({whatsapp_no:v||null}).eq('id',b.dataset.wasave); toast(error?error.message:'WhatsApp number saved'); if(!error){const t=transporters.find(x=>x.id===b.dataset.wasave); if(t) t.whatsapp_no=v||null;} });
+  $('#impT').onchange = async e => { const r=await readCSV(e); if(!r) return; const {error}=await sb.from('transporters').insert(r.map(x=>({name:x.name,contact:x.contact,phone:x.phone,email:x.email,whatsapp_no:(x.whatsapp_no||'').replace(/\D/g,'')||null}))); toast(error?error.message:'Transporters imported'); refresh(); };
   $('#impD').onchange = async e => { const r=await readCSV(e); if(!r) return; const {error}=await sb.from('dealers').upsert(r.map(x=>({code:x.code,name:x.name,city:x.city,state:x.state,...(x.gstin?{gstin:x.gstin}:{}),transit_days:+x.transit_days||3,default_transporter_id:transporters.find(t=>t.name===x.default_transporter)?.id||null})),{onConflict:'code'}); toast(error?error.message:'Dealers imported'); refresh(); };
+}
+/* ---------- WhatsApp journey page (HQ) ---------- */
+function journey() {
+  $('#title').textContent = 'WhatsApp journey'; $('#actions').innerHTML = '';
+  const J = JourneyCore, c = st => invoices.filter(i=>i.status===st).length;
+  const alerts = invoices.filter(i=>(i.escalated&&open_(i))||i.status==='rejected');
+  const noWa = transporters.filter(t=>!t.whatsapp_no).length;
+  $('#view').innerHTML = `<p class="muted" style="max-width:760px">Transporters do not log in. They answer on WhatsApp and the Zenter workflow updates this app through the API. HQ only works here: assign, watch progress, review POD.</p>
+  ${noWa?`<p class="warn">${noWa} transporter${noWa>1?'s have':' has'} no WhatsApp number yet. Add it in Masters, otherwise assignment messages cannot be sent.</p>`:''}
+  <div class="panel"><h3>Where invoices are in the journey</h3><div class="stages">${J.STAGES.map((s,n)=>`<button class="stage" data-drill="${s.status==='assigned'?'await':s.status==='delivered'?'pod':s.status==='closed'?'closed':'progress'}"><span class="sn">${n+1}</span><b>${c(s.status)}</b><span>${esc(s.label)}</span><small>${esc(s.who)} · ${s.tpl}</small></button>`).join('')}<button class="stage warnc" data-drill="trej"><span class="sn">!</span><b>${c('rejected')}</b><span>Rejected by transporter</span><small>HQ reassigns</small></button><button class="stage warnc" data-drill="silent"><span class="sn">!</span><b>${invoices.filter(i=>i.escalated&&open_(i)).length}</b><span>No-reply alerts</span><small>HQ calls the transporter</small></button></div></div>
+  <div class="panel"><h3>Needs HQ attention (${alerts.length})</h3>${table(alerts)}</div>
+  <div class="panel"><h3>Journey map</h3><p class="muted">The workflow built in Zenter. Green = WhatsApp message, orange = call to this app's API.</p><img class="map" src="zenter_workflow_journey.png" alt="Zenter workflow journey"></div>
+  <div class="panel"><h3>WhatsApp message templates</h3><table><tr><th></th><th>Name</th><th>Sent when</th><th>Message</th></tr>${Object.entries(J.TEMPLATES).map(([k,t])=>`<tr><td><b>${k}</b></td><td>${esc(t.name)}</td><td>${esc(t.when)}</td><td><small>${esc(t.text).replace(/\n/g,'<br>')}${t.buttons?'<br><b>Buttons:</b> '+t.buttons.join(' / '):''}</small></td></tr>`).join('')}</table></div>
+  <div class="panel"><h3>API used by the workflow</h3><p class="muted">One endpoint receives every transporter update. Each Zenter "API Call" block sends a different <code>event</code>. Full setup steps are in <code>ZENTER_SETUP.md</code>.</p><p><b>POST</b> ${location.origin}/api/journey &nbsp; Header: <code>x-api-key</code></p><table><tr><th>event</th><th>Sent when</th><th>Extra fields</th><th>Result in this app</th></tr>
+  <tr><td><code>accepted</code></td><td>Transporter taps Accept</td><td>—</td><td>Status Accepted</td></tr><tr><td><code>rejected</code></td><td>Transporter taps Reject</td><td>reason</td><td>Status Rejected, HQ reassigns</td></tr><tr><td><code>lr</code></td><td>LR number received</td><td>lr_no, media_url</td><td>Status Dispatched</td></tr><tr><td><code>in_transit</code></td><td>Taps In transit</td><td>—</td><td>Status In transit</td></tr><tr><td><code>delay</code></td><td>Delay reason received</td><td>reason, revised_date</td><td>Delay shown, new due date</td></tr><tr><td><code>pod</code></td><td>POD received</td><td>media_url, excel_url</td><td>Status Delivered, POD to review</td></tr><tr><td><code>no_reply</code></td><td>Reminder unanswered</td><td>step</td><td>No-reply alert for HQ</td></tr></table></div>`;
 }
 sb.auth.getSession().then(({data})=>data.session&&boot());
