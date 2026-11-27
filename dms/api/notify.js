@@ -14,6 +14,17 @@ async function callZenter(url, payload) {
   catch (e) { return { sent: false, reason: e.message }; }
 }
 
+/* Send one approved WhatsApp TEMPLATE through Zenter's "Send WhatsApp Message" API (multipart: body JSON + optional file).
+   Templates are the only thing WhatsApp lets a business send outside the 24-hour window. Template names come from env. */
+async function sendTemplate(name, phone, userName, variables) {
+  const k = process.env.ZENTER_ORG_API_KEY; if (!name) return { sent: false, reason: 'No approved template name set for this message yet' }; if (!k) return { sent: false, reason: 'ZENTER_ORG_API_KEY not set' };
+  try {
+    const fd = new FormData(); fd.append('body', JSON.stringify({ template_name: name, user_phone: phone, user_name: userName || undefined, variables }));
+    const r = await fetch(process.env.ZENTER_SEND_URL || 'https://api.zenter.ai/api/ext/sendWhatsAppMessage', { method: 'POST', headers: { 'x-api-key': k }, body: fd });
+    const t = await r.text(); return { sent: r.ok, http: r.status, detail: r.ok ? '' : t.slice(0, 200) };
+  } catch (e) { return { sent: false, reason: e.message }; }
+}
+
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   if (!L.configured()) return res.status(500).json({ error: 'Server is not configured.' });
@@ -26,7 +37,10 @@ module.exports = async (req, res) => {
     // Zenter External Trigger format: phone (required), action "start", variables (become {{invoice_no}} etc. in the flow), event_id (makes retries safe)
     const payload = { flow_key: process.env.ZENTER_FLOW_KEY || 'dms_transporter_journey', phone: String(inv.transporter_phone || '').replace(/\D/g, ''), action: 'start', event_id: inv.id + ':' + b.kind + ':' + Date.now(),
       variables: { invoice_no: inv.invoice_no, transporter: inv.transporter_name, dealer: inv.dealer, city: inv.city, units: inv.units, expected_date: inv.expected_date, message: r.messages[0].body, kind: b.kind, note: b.note || '' } };
-    const z = await callZenter(b.kind === 'assigned' ? process.env.ZENTER_TRIGGER_URL : process.env.ZENTER_NOTIFY_URL, payload);
+    const phone = payload.phone, tplName = b.kind === 'pod_rejected' ? process.env.ZENTER_TPL_POD_REJECTED : b.kind === 'pod_approved' ? process.env.ZENTER_TPL_CLOSED : '';
+    // assignment starts the journey flow; the HQ follow-ups (POD rejected / closed) are sent as approved templates
+    const z = b.kind === 'assigned' ? await callZenter(process.env.ZENTER_TRIGGER_URL, payload)
+      : await sendTemplate(tplName, phone, inv.transporter_name, b.kind === 'pod_rejected' ? [inv.invoice_no, b.note || 'please check the stamp is visible'] : [inv.invoice_no]);
     await L.persist(inv, { messages: r.messages, log: [{ actor: admin.name, action: z.sent ? 'WhatsApp sent: ' + r.messages[0].kind : 'WhatsApp queued (Zenter not connected): ' + r.messages[0].kind, note: null }] });
     res.status(200).json({ ok: true, sent: z.sent, zenter: z });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }

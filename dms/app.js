@@ -250,7 +250,7 @@ async function assign(id) {
   await sb.from('activity_log').insert({invoice_id:id, actor:me.name||'HQ', action:'Assigned to '+tName(t)});
   const inv = invoices.find(x=>x.id===id); if (inv) inv.transporter_id = t;
   const r = await notify(id,'assigned');
-  toast(r.ok ? (r.sent ? 'Assigned. WhatsApp request sent to '+tName(t) : 'Assigned. WhatsApp is queued: Zenter is not connected yet.') : 'Assigned, but WhatsApp failed: '+r.error);
+  toast(r.ok ? (r.sent ? 'Assigned. WhatsApp request sent to '+tName(t) : 'Assigned, but WhatsApp was not sent: '+((r.zenter&&(r.zenter.detail||r.zenter.reason))||'Zenter is not connected yet')) : 'Assigned, but WhatsApp failed: '+r.error);
   closeDrawer(); refresh();
 }
 const delay = id => { const r=$('#dr').value,d=$('#dd').value; if(!r||!d) return toast('Add a reason and a revised date.'); step(id,{delay_reason:r,revised_date:d},'Delay reported',`${r} · new date ${d}`); };
