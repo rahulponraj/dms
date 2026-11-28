@@ -7,11 +7,11 @@
     T1: { name: 'Assignment', when: 'HQ assigns a transporter',
       text: 'New load assigned.\nInvoice {{invoice_no}}\nDealer: {{dealer}}, {{city}}\nUnits: {{units}}\nExpected by: {{expected_date}}\nPlease reply Accept or Reject.', buttons: ['Accept', 'Reject'] },
     T2: { name: 'LR request', when: 'Transporter accepted',
-      text: 'Thank you for accepting invoice {{invoice_no}}. Once the load is dispatched, please reply with the LR number and attach a photo of the LR.' },
+      text: 'Thank you for accepting invoice {{invoice_no}}. Once the load is dispatched, type the LR number (letters and digits only, no spaces). You will be asked to confirm it.' },
     T3: { name: 'Status check', when: '12 hours after dispatch, then every 12 hours',
       text: 'Status update for invoice {{invoice_no}} ({{dealer}}). Where is the load now?', buttons: ['In transit', 'Delayed', 'Delivered'] },
     T4: { name: 'Delay reason', when: 'Transporter chose Delayed',
-      text: 'Sorry to hear invoice {{invoice_no}} is delayed. Please reply with the reason (vehicle breakdown, traffic, weather, dealer closed or other) and the new expected delivery date.' },
+      text: 'Sorry to hear invoice {{invoice_no}} is delayed. Please choose the reason, then the new delivery date.', buttons: ['Vehicle breakdown', 'Traffic / weather', 'Dealer closed', 'Other'] },
     T5: { name: 'POD request', when: 'Transporter chose Delivered',
       text: 'Thank you for delivering invoice {{invoice_no}}. Please send the stamped POD (photo or PDF), and the Excel file if applicable.' },
     T6: { name: 'Escalation to HQ', when: 'No reply after the reminder',
@@ -52,6 +52,18 @@
   const inMsg = (body, media) => ({ direction: 'in', kind: 'reply', body, media_url: media || null });
   const todayIso = () => new Date().toISOString().slice(0, 10);
   const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+  const addDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  /* Turns an option the transporter tapped ("Tomorrow", "In 2 days", "Next week", "2026-12-04") into a date. Returns null if unknown. */
+  function dateFromText(t) {
+    t = String(t || '').toLowerCase(); let m;
+    if ((m = t.match(/(\d{4}-\d{2}-\d{2})/))) return m[1];
+    if (/today/.test(t)) return addDays(0); if (/tomorrow/.test(t)) return addDays(1);
+    if (/next week|in a week|1 week/.test(t)) return addDays(7);
+    if ((m = t.match(/(\d+)\s*\+?\s*day/))) return addDays(Math.min(+m[1], 30));
+    return null;
+  }
+  /* LR numbers are typed by hand: clean them up and reject obvious typos instead of saving junk. */
+  function cleanLR(v) { const x = String(v || '').toUpperCase().replace(/\s+/g, ''); return /^[A-Z0-9][A-Z0-9\-\/]{2,24}$/.test(x) ? x : null; }
 
   /* inv: invoice row plus dealer, city (for message text). Returns {ok, patch, log, messages} or {ok:false, error, status}. */
   function applyEvent(inv, event, d, actor) {
@@ -70,12 +82,13 @@
       log.push({ actor, action: 'Accepted invoice', note: d.discrepancy || null });
     }
     if (event === 'rejected') {
-      patch.status = 'rejected'; patch.reject_reason = d.reason || d.reply || null;
+      patch.status = 'rejected'; patch.reject_reason = String(d.reason || d.reply || '').trim() || null;
       messages.push(inMsg('Reject' + (d.reason ? ': ' + d.reason : '')));
       log.push({ actor, action: 'Rejected by transporter', note: d.reason || null });
     }
     if (event === 'lr') {
-      const lr = String(d.lr_no || '').trim(); if (!lr) return { ok: false, status: 400, error: 'lr_no is required for the "lr" event.' };
+      if (!String(d.lr_no || '').trim()) return { ok: false, status: 400, error: 'lr_no is required for the "lr" event.' };
+      const lr = cleanLR(d.lr_no); if (!lr) return { ok: false, status: 422, error: 'lr_no "' + d.lr_no + '" does not look like an LR number (3-25 letters, digits, - or /). Ask the transporter to type it again.' };
       Object.assign(patch, { status: 'dispatched', lr_no: lr, dispatch_date: todayIso() }); if (d.media_url) patch.lr_url = d.media_url;
       if (inv.status === 'assigned') log.push({ actor, action: 'Accepted invoice', note: 'implied by LR' });
       messages.push(inMsg('LR ' + lr, d.media_url)); log.push({ actor, action: 'LR updated and dispatched', note: lr });
@@ -86,9 +99,10 @@
     if (event === 'delay') {
       const reason = String(d.reason || d.reply || '').trim(); if (!reason) return { ok: false, status: 400, error: 'reason is required for the "delay" event.' };
       if (d.revised_date && !isDate(d.revised_date)) return { ok: false, status: 400, error: 'revised_date must be YYYY-MM-DD.' };
-      patch.delay_reason = reason; if (d.revised_date) patch.revised_date = d.revised_date; if (inv.status === 'dispatched') patch.status = 'in_transit';
-      messages.push(inMsg('Delayed')); messages.push(render('T4', inv)); messages.push(inMsg(reason + (d.revised_date ? ' · new date ' + d.revised_date : '')));
-      log.push({ actor, action: 'Delay reported', note: reason + (d.revised_date ? ' · new date ' + d.revised_date : '') });
+      const rd = d.revised_date || dateFromText(d.revised_text || ''), when = d.revised_text ? String(d.revised_text) : rd;
+      patch.delay_reason = reason; if (rd) patch.revised_date = rd; if (inv.status === 'dispatched') patch.status = 'in_transit';
+      messages.push(inMsg('Delayed')); messages.push(render('T4', inv)); messages.push(inMsg(reason + (when ? ' · ' + when : '')));
+      log.push({ actor, action: 'Delay reported', note: reason + (rd ? ' · new date ' + rd : when ? ' · ' + when : '') });
     }
     if (event === 'pod') {
       if (!d.media_url) return { ok: false, status: 400, error: 'media_url (the POD file link) is required for the "pod" event.' };
@@ -116,6 +130,6 @@
     return { ok: false, status: 400, error: 'Unknown notification "' + kind + '".' };
   }
 
-  const api = { TEMPLATES, STAGES, EVENTS, OPEN, render, applyEvent, applyHQ };
+  const api = { TEMPLATES, STAGES, EVENTS, OPEN, render, applyEvent, applyHQ, dateFromText, cleanLR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.JourneyCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

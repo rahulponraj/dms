@@ -37,10 +37,14 @@ module.exports = async (req, res) => {
     // Zenter External Trigger format: phone (required), action "start", variables (become {{invoice_no}} etc. in the flow), event_id (makes retries safe)
     const payload = { flow_key: process.env.ZENTER_FLOW_KEY || 'dms_transporter_journey', phone: String(inv.transporter_phone || '').replace(/\D/g, ''), action: 'start', name: inv.transporter_name || undefined, event_id: inv.id + ':' + b.kind + ':' + Date.now(),
       variables: { invoice_no: inv.invoice_no, transporter: inv.transporter_name, dealer: inv.dealer, city: inv.city, units: inv.units, expected_date: inv.expected_date, message: r.messages[0].body, kind: b.kind, note: b.note || '' } };
-    const phone = payload.phone, tplName = b.kind === 'pod_rejected' ? process.env.ZENTER_TPL_POD_REJECTED : b.kind === 'pod_approved' ? process.env.ZENTER_TPL_CLOSED : '';
-    // assignment starts the journey flow; the HQ follow-ups (POD rejected / closed) are sent as approved templates
-    const z = b.kind === 'assigned' ? await callZenter(process.env.ZENTER_TRIGGER_URL, payload)
-      : await sendTemplate(tplName, phone, inv.transporter_name, b.kind === 'pod_rejected' ? [inv.invoice_no, b.note || 'please check the stamp is visible'] : [inv.invoice_no]);
+    const phone = payload.phone;
+    // HQ follow-ups run as small Zenter flows (they can wait for the transporter's reply); an approved template is the fallback
+    const FLOW = { pod_rejected: process.env.ZENTER_FLOW_RESEND || 'dms_pod_resend', pod_approved: process.env.ZENTER_FLOW_CLOSED || 'dms_closed_notice' };
+    const tplName = b.kind === 'pod_rejected' ? process.env.ZENTER_TPL_POD_REJECTED : b.kind === 'pod_approved' ? process.env.ZENTER_TPL_CLOSED : '';
+    let z;
+    if (b.kind === 'assigned') z = await callZenter(process.env.ZENTER_TRIGGER_URL, payload);
+    else if (tplName) z = await sendTemplate(tplName, phone, inv.transporter_name, b.kind === 'pod_rejected' ? [inv.invoice_no, b.note || 'please check the stamp is visible'] : [inv.invoice_no]);
+    else z = await callZenter(process.env.ZENTER_TRIGGER_URL, { ...payload, flow_key: FLOW[b.kind] });
     await L.persist(inv, { messages: r.messages, log: [{ actor: admin.name, action: (z.sent ? 'WhatsApp sent: ' : 'WhatsApp not sent: ') + r.messages[0].kind, note: z.sent ? null : String(z.reason || z.detail || 'unknown').slice(0, 160) }] });
     res.status(200).json({ ok: true, sent: z.sent, zenter: z });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
