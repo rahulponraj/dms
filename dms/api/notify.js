@@ -35,7 +35,7 @@ module.exports = async (req, res) => {
     if (b.kind === 'assigned' && !inv.transporter_phone) return res.status(422).json({ error: 'The transporter has no WhatsApp number yet. Add it in Masters.' });
     const r = J.applyHQ(inv, b.kind, b); if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
     // Zenter External Trigger format: phone (required), action "start", variables (become {{invoice_no}} etc. in the flow), event_id (makes retries safe)
-    const payload = { flow_key: process.env.ZENTER_FLOW_KEY || 'dms_transporter_journey', phone: String(inv.transporter_phone || '').replace(/\D/g, ''), action: 'start', event_id: inv.id + ':' + b.kind + ':' + Date.now(),
+    const payload = { flow_key: process.env.ZENTER_FLOW_KEY || 'dms_transporter_journey', phone: String(inv.transporter_phone || '').replace(/\D/g, ''), action: 'start', name: inv.transporter_name || undefined, event_id: inv.id + ':' + b.kind + ':' + Date.now(),
       variables: { invoice_no: inv.invoice_no, transporter: inv.transporter_name, dealer: inv.dealer, city: inv.city, units: inv.units, expected_date: inv.expected_date, message: r.messages[0].body, kind: b.kind, note: b.note || '' } };
     const phone = payload.phone, tplName = b.kind === 'pod_rejected' ? process.env.ZENTER_TPL_POD_REJECTED : b.kind === 'pod_approved' ? process.env.ZENTER_TPL_CLOSED : '';
     // assignment starts the journey flow; the HQ follow-ups (POD rejected / closed) are sent as approved templates
