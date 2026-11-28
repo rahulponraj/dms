@@ -38,6 +38,7 @@
     rejected:   { from: ['assigned', 'accepted'] },
     lr:         { from: ['assigned', 'accepted', 'dispatched'] },
     in_transit: { from: ['dispatched', 'in_transit'] },
+    delay_reason: { from: ['dispatched', 'in_transit'] },
     delay:      { from: ['dispatched', 'in_transit'] },
     pod:        { from: ['dispatched', 'in_transit', 'delivered'] },
     no_reply:   { from: ['assigned', 'accepted', 'dispatched', 'in_transit', 'delivered'] },
@@ -66,8 +67,10 @@
   function cleanLR(v) { const x = String(v || '').toUpperCase().replace(/\s+/g, ''); return /^[A-Z0-9][A-Z0-9\-\/]{2,24}$/.test(x) ? x : null; }
 
   /* inv: invoice row plus dealer, city (for message text). Returns {ok, patch, log, messages} or {ok:false, error, status}. */
+  const clean = v => { const t = String(v == null ? '' : v).trim(); return /\{\{[^}]*\}\}/.test(t) ? '' : t; };   // an unfilled Zenter variable arrives as the literal text "{{name}}"
   function applyEvent(inv, event, d, actor) {
-    d = d || {}; actor = actor || 'WhatsApp · transporter';
+    d = Object.assign({}, d || {}); actor = actor || 'WhatsApp · transporter';
+    ['reason', 'reply', 'revised_text', 'revised_date', 'lr_no', 'media_url', 'excel_url'].forEach(k => { if (k in d) d[k] = clean(d[k]); });
     const E = EVENTS[event]; if (!E) return { ok: false, status: 400, error: 'Unknown event "' + event + '". Use: ' + Object.keys(EVENTS).join(', ') };
     if (!E.from.includes(inv.status)) {
       // Duplicate / late webhooks must not break the flow: treat "already past this step" as a harmless no-op.
@@ -96,8 +99,14 @@
     if (event === 'in_transit') {
       patch.status = 'in_transit'; messages.push(inMsg('In transit')); log.push({ actor, action: 'Marked in transit' });
     }
+    if (event === 'delay_reason') {
+      const reason = String(d.reason || d.reply || '').trim(); if (!reason) return { ok: false, status: 400, error: 'reason is required for the "delay_reason" event.' };
+      patch.delay_reason = reason; if (inv.status === 'dispatched') patch.status = 'in_transit';
+      messages.push(inMsg('Delayed')); messages.push(render('T4', inv)); messages.push(inMsg(reason));
+      log.push({ actor, action: 'Delay reason', note: reason });
+    }
     if (event === 'delay') {
-      const reason = String(d.reason || d.reply || '').trim(); if (!reason) return { ok: false, status: 400, error: 'reason is required for the "delay" event.' };
+      const reason = String(d.reason || d.reply_reason || inv.delay_reason || '').trim(); if (!reason) return { ok: false, status: 400, error: 'No delay reason yet. Send "delay_reason" first, or include reason.' };
       if (d.revised_date && !isDate(d.revised_date)) return { ok: false, status: 400, error: 'revised_date must be YYYY-MM-DD.' };
       const rd = d.revised_date || dateFromText(d.revised_text || ''), when = d.revised_text ? String(d.revised_text) : rd;
       patch.delay_reason = reason; if (rd) patch.revised_date = rd; if (inv.status === 'dispatched') patch.status = 'in_transit';
