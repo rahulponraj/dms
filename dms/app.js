@@ -396,7 +396,9 @@ async function saveReview(p, how) {
   if (r.error) { $('#rSave').disabled=false; return toast('Could not save: '+r.error.message); }
   const actor = me.name||'HQ'; await sb.from('activity_log').insert({invoice_id:r.data.id,actor,action:'Invoice imported from PDF'});
   if (tr) await sb.from('activity_log').insert({invoice_id:r.data.id,actor,action:'Assigned to '+tName(tr)});
-  toast('Invoice saved'); await refresh(); closeDrawer(); if (!tr) openInvoice(r.data.id);
+  toast('Invoice saved'); await refresh(); closeDrawer();
+  if (tr) { const n = await notify(r.data.id,'assigned'); toast(n.ok ? (n.sent ? 'Saved. WhatsApp request sent to '+tName(tr) : 'Saved, but WhatsApp was not sent: '+((n.zenter&&(n.zenter.detail||n.zenter.reason))||'Zenter is not connected yet')) : 'Saved, but WhatsApp failed: '+n.error); await refresh(); }
+  else openInvoice(r.data.id);
 }
 const itemsHtml = i => (i.items&&i.items.length) ? `<h4>Articles</h4><div style="overflow-x:auto"><table class="items"><tr><th>Article</th><th>Qty</th><th>Pairs</th><th>Rate</th><th>Amount</th></tr>${i.items.map(x=>`<tr><td>${esc(x.desc)}</td><td>${x.qty} ${esc(x.uom||'')}</td><td>${x.pairs}</td><td>${inr(x.rate)}</td><td>${inr(x.taxable)}</td></tr>`).join('')}</table></div>` : '';
 const erpPanel = () => `<div class="panel"><h3>ERP integration (API)</h3><p class="muted">When your ERP creates an invoice it sends it here automatically. Use this once the ERP endpoint is ready; PDF upload keeps working meanwhile.</p>
