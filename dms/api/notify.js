@@ -41,7 +41,7 @@ module.exports = async (req, res) => {
     // assignment starts the journey flow; the HQ follow-ups (POD rejected / closed) are sent as approved templates
     const z = b.kind === 'assigned' ? await callZenter(process.env.ZENTER_TRIGGER_URL, payload)
       : await sendTemplate(tplName, phone, inv.transporter_name, b.kind === 'pod_rejected' ? [inv.invoice_no, b.note || 'please check the stamp is visible'] : [inv.invoice_no]);
-    await L.persist(inv, { messages: r.messages, log: [{ actor: admin.name, action: z.sent ? 'WhatsApp sent: ' + r.messages[0].kind : 'WhatsApp queued (Zenter not connected): ' + r.messages[0].kind, note: null }] });
+    await L.persist(inv, { messages: r.messages, log: [{ actor: admin.name, action: (z.sent ? 'WhatsApp sent: ' : 'WhatsApp not sent: ') + r.messages[0].kind, note: z.sent ? null : String(z.reason || z.detail || 'unknown').slice(0, 160) }] });
     res.status(200).json({ ok: true, sent: z.sent, zenter: z });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 };
