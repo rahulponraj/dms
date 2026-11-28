@@ -92,9 +92,11 @@
     }
     if (event === 'pod') {
       if (!d.media_url) return { ok: false, status: 400, error: 'media_url (the POD file link) is required for the "pod" event.' };
-      Object.assign(patch, { status: 'delivered', pod_url: d.media_url, pod_status: 'pending', pod_note: null, delivery_date: todayIso(), escalated: false });
+      // Zenter currently passes the text "[Image received]" instead of a file link; only keep real links/paths as the POD file.
+      const mu = String(d.media_url).trim(), isLink = /^(https?:\/\/|[\w.-]+\/)/.test(mu);
+      Object.assign(patch, { status: 'delivered', pod_url: isLink ? mu : null, pod_status: 'pending', pod_note: isLink ? null : 'POD image received on WhatsApp. Open this transporter\'s chat in Zenter to view it.', delivery_date: todayIso(), escalated: false });
       if (d.excel_url) patch.excel_url = d.excel_url;
-      messages.push(inMsg('Delivered')); messages.push(render('T5', inv)); messages.push(inMsg('POD attached' + (d.excel_url ? ' + Excel' : ''), d.media_url));
+      messages.push(inMsg('Delivered')); messages.push(render('T5', inv)); messages.push(inMsg('POD attached' + (d.excel_url ? ' + Excel' : ''), isLink ? mu : null));
       log.push({ actor, action: 'Delivered, POD uploaded', note: d.excel_url ? 'Excel also received' : null });
     }
     if (event === 'no_reply') {
