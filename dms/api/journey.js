@@ -9,6 +9,7 @@ module.exports = async (req, res) => {
   if (!L.configured()) return res.status(500).json({ error: 'Server is not configured. Set SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and ZENTER_API_KEY in Vercel.' });
   if (req.headers['x-api-key'] !== L.env().API_KEY) return res.status(401).json({ error: 'Invalid API key' });
   const b = L.body(req); if (!b) return res.status(400).json({ error: 'Body must be JSON' });
+  console.log('journey body', JSON.stringify(b).slice(0, 600));   // lets us see exactly what Zenter sends
   if (!b.invoice_no || !b.event) return res.status(400).json({ error: 'invoice_no and event are required' });
   try {
     const inv = await L.findInvoice({ invoice_no: String(b.invoice_no) });
