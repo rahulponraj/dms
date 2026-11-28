@@ -37,11 +37,13 @@ async function persist(inv, { patch = {}, log = [], messages = [] }) {
 /* The caller must be a signed-in HQ admin (Supabase access token in the Authorization header). */
 async function requireAdmin(req) {
   const { URL: U, KEY } = env(); const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  if (!token) return null;
+  if (!token) { req.__authWhy = 'no token sent'; return null; }
   const u = await fetch(`${U}/auth/v1/user`, { headers: { apikey: KEY, Authorization: 'Bearer ' + token } });
-  if (!u.ok) return null; const user = await u.json();
+  if (!u.ok) { req.__authWhy = 'token rejected by Supabase (HTTP ' + u.status + ')'; return null; } const user = await u.json();
   const p = await json(await rest(`profiles?id=eq.${user.id}&select=role,name&limit=1`));
-  return Array.isArray(p) && p[0] && p[0].role === 'admin' ? { id: user.id, name: p[0].name || 'HQ' } : null;
+  if (!Array.isArray(p) || !p[0]) { req.__authWhy = 'no profile row for this user'; return null; }
+  if (p[0].role !== 'admin') { req.__authWhy = 'profile role is "' + p[0].role + '", not admin'; return null; }
+  return { id: user.id, name: p[0].name || 'HQ' };
 }
 
 module.exports = { env, configured, rest, json, body, findInvoice, persist, requireAdmin };

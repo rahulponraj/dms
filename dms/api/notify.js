@@ -28,7 +28,7 @@ async function sendTemplate(name, phone, userName, variables) {
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   if (!L.configured()) return res.status(500).json({ error: 'Server is not configured.' });
-  const admin = await L.requireAdmin(req); if (!admin) return res.status(401).json({ error: 'HQ sign-in required' });
+  const admin = await L.requireAdmin(req); if (!admin) return res.status(401).json({ error: 'HQ sign-in required' + (req.__authWhy ? ' (' + req.__authWhy + ')' : '') });
   const b = L.body(req); if (!b || !b.invoice_id || !b.kind) return res.status(400).json({ error: 'invoice_id and kind are required' });
   try {
     const inv = await L.findInvoice({ invoice_id: b.invoice_id }); if (!inv) return res.status(404).json({ error: 'Invoice not found' });
