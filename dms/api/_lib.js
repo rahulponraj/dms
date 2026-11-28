@@ -41,7 +41,7 @@ async function requireAdmin(req) {
   const u = await fetch(`${U}/auth/v1/user`, { headers: { apikey: KEY, Authorization: 'Bearer ' + token } });
   if (!u.ok) { req.__authWhy = 'token rejected by Supabase (HTTP ' + u.status + ')'; return null; } const user = await u.json();
   const p = await json(await rest(`profiles?id=eq.${user.id}&select=role,name&limit=1`));
-  if (!Array.isArray(p) || !p[0]) { req.__authWhy = 'no profile row for this user'; return null; }
+  if (!Array.isArray(p) || !p[0]) { req.__authWhy = 'no profile row for this user: ' + JSON.stringify(p).slice(0, 160); return null; }
   if (p[0].role !== 'admin') { req.__authWhy = 'profile role is "' + p[0].role + '", not admin'; return null; }
   return { id: user.id, name: p[0].name || 'HQ' };
 }
