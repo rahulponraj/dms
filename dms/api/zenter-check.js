@@ -1,0 +1,18 @@
+// POST /api/zenter-check  - harmless health check for the Zenter connection. Sends NOTHING to WhatsApp.
+// Header: x-api-key: <ZENTER_API_KEY>   (our own key; Zenter's key never leaves the server)
+// It calls Zenter's trigger with action "stop" for a fake number and reports whether Zenter accepts the key and finds the flow.
+const L = require('./_lib');
+
+module.exports = async (req, res) => {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
+  if (!L.configured()) return res.status(500).json({ error: 'Server is not configured.' });
+  if (req.headers['x-api-key'] !== L.env().API_KEY) return res.status(401).json({ error: 'Invalid API key' });
+  const key = process.env.ZENTER_ORG_API_KEY, url = process.env.ZENTER_TRIGGER_URL, flow = process.env.ZENTER_FLOW_KEY || 'dms_transporter_journey';
+  const out = { has_org_key: !!key, org_key_length: key ? key.length : 0, has_trigger_url: !!url, flow_key: flow };
+  if (!key || !url) return res.status(200).json({ ok: false, ...out, note: 'ZENTER_ORG_API_KEY or ZENTER_TRIGGER_URL missing' });
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': key }, body: JSON.stringify({ flow_key: flow, action: 'stop', phone: '910000000000' }) });
+    const t = await r.text();
+    res.status(200).json({ ok: r.status !== 401 && !/No active external flow/.test(t), ...out, zenter_http: r.status, zenter_reply: t.slice(0, 200) });
+  } catch (e) { res.status(200).json({ ok: false, ...out, error: e.message }); }
+};
