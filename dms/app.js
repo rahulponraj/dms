@@ -165,7 +165,7 @@ async function openInvoice(id) {
   const { data: log } = await sb.from('activity_log').select('*').eq('invoice_id',id).order('created_at',{ascending:false});
   const { data: msgs } = admin ? await sb.from('messages').select('*').eq('invoice_id',id).order('created_at',{ascending:true}) : {data:[]};
   const idx = STEPS.findIndex(s=>s[0]===i.status), late = overdue(i);
-  const link = async (path,label) => { if(!path) return '—'; const {data}=await sb.storage.from('docs').createSignedUrl(path,3600); return `<a class="link" target="_blank" href="${data?.signedUrl}">${label}</a>`; };
+  const link = async (path,label) => path ? `<button class="link" type="button" onclick="openDoc('${esc(path)}','${esc(label)}')">${esc(label)}</button>` : '—';
   let act = '';
   if (admin && i.status==='rejected') act += `<p class="warn"><b>Rejected by ${esc(tName(i.transporter_id))}</b>${i.reject_reason?': '+esc(i.reject_reason):''}. Choose another transporter below; they will get the WhatsApp request straight away.</p>`;
   if (admin && i.escalated && open_(i)) act += `<p class="warn"><b>No-reply alert.</b> ${esc(i.escalation_note||'The transporter did not answer the reminder.')} Call them, then <button class="link" onclick="clearAlert('${id}')">mark as handled</button>.</p>`;
@@ -437,3 +437,13 @@ function journey() {
   <tr><td><code>accepted</code></td><td>Transporter taps Accept</td><td>—</td><td>Status Accepted</td></tr><tr><td><code>rejected</code></td><td>Transporter taps Reject</td><td>reason</td><td>Status Rejected, HQ reassigns</td></tr><tr><td><code>lr</code></td><td>LR number received</td><td>lr_no, media_url</td><td>Status Dispatched</td></tr><tr><td><code>in_transit</code></td><td>Taps In transit</td><td>—</td><td>Status In transit</td></tr><tr><td><code>delay</code></td><td>Delay reason received</td><td>reason, revised_date</td><td>Delay shown, new due date</td></tr><tr><td><code>pod</code></td><td>POD received</td><td>media_url, excel_url</td><td>Status Delivered, POD to review</td></tr><tr><td><code>no_reply</code></td><td>Reminder unanswered</td><td>step</td><td>No-reply alert for HQ</td></tr></table></div>`;
 }
 sb.auth.getSession().then(({data})=>data.session&&boot());
+
+/* In-app document viewer: opens an uploaded file (invoice, LR, POD) in a pop-up over the DMS. */
+async function openDoc(path, label) {
+  const {data,error}=await sb.storage.from('docs').createSignedUrl(path,3600); if(error||!data?.signedUrl) return toast('Could not open the file: '+(error?.message||'not found'));
+  const url=data.signedUrl, isPdf=/\.pdf($|\?)/i.test(path); let m=document.getElementById('docView'); if(m) m.remove();
+  m=document.createElement('div'); m.id='docView'; m.className='docview';
+  m.innerHTML=`<div class="docbox" role="dialog" aria-label="${esc(label||'Document')}"><div class="dochead"><b>${esc(label||'Document')}</b><span><a class="link" target="_blank" rel="noopener" href="${url}">Open in new tab</a><button class="btn" type="button" id="docX">Close</button></span></div><div class="docbody">${isPdf?`<iframe src="${url}" title="${esc(label||'Document')}"></iframe>`:`<img src="${url}" alt="${esc(label||'Document')}">`}</div></div>`;
+  const close=()=>{m.remove();document.removeEventListener('keydown',esc_);}, esc_=e=>{if(e.key==='Escape')close();};
+  m.addEventListener('click',e=>{if(e.target===m)close();}); document.body.appendChild(m); document.getElementById('docX').onclick=close; document.addEventListener('keydown',esc_);
+}

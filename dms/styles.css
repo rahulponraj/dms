@@ -85,3 +85,11 @@ tr.crow{cursor:pointer}tr.crow:hover td{background:#f8fafb}small.muted{font-size
 .stage:hover{box-shadow:0 6px 16px #10243a18}.stage b{font:700 28px 'Bricolage Grotesque'}.stage span{font-size:13px}.stage small{color:var(--mut);font-size:12px}.stage.warnc{border-top-color:var(--red)}
 .stage .sn{position:absolute;right:10px;top:8px;width:22px;height:22px;border-radius:50%;background:var(--teal);color:#fff;font-size:12px;display:grid;place-items:center}.stage.warnc .sn{background:var(--red)}
 img.map{width:100%;border:1px solid var(--line);border-radius:10px}.wa{display:flex;gap:6px;align-items:center}.wa input{min-width:150px}
+
+.docview{position:fixed;inset:0;background:rgba(15,23,42,.65);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px}
+.docbox{background:#fff;border-radius:12px;width:min(900px,100%);height:min(88vh,100%);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.dochead{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid #e5e7eb}
+.dochead span{display:flex;align-items:center;gap:14px}
+.docbody{flex:1;min-height:0;background:#f3f4f6;display:flex;align-items:center;justify-content:center;overflow:auto}
+.docbody iframe{width:100%;height:100%;border:0}.docbody img{max-width:100%;max-height:100%;object-fit:contain}
+button.link{background:none;border:0;padding:0;cursor:pointer;font:inherit;text-decoration:underline}
