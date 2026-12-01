@@ -35,6 +35,6 @@ module.exports = async (req, res) => {
     const r = J.applyEvent(inv, String(b.event), b);
     if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
     await L.persist(inv, r);
-    res.status(200).json({ ok: true, invoice_no: inv.invoice_no, event: b.event, status: r.patch.status || inv.status, noop: !!r.noop });
+    res.status(200).json({ ok: true, invoice_no: inv.invoice_no, event: b.event, status: r.patch.status || inv.status, noop: !!r.noop, pod_url: r.patch.pod_url || undefined });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 };
