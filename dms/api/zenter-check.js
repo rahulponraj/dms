@@ -12,7 +12,7 @@ module.exports = async (req, res) => {
   const out = { has_org_key: !!key, org_key_length: key ? key.length : 0, org_key_sha8: key ? require('crypto').createHash('sha256').update(key).digest('hex').slice(0, 8) : null, has_trigger_url: !!url, flow_key: flow };
   if (!key || !url) return res.status(200).json({ ok: false, ...out, note: 'ZENTER_ORG_API_KEY or ZENTER_TRIGGER_URL missing' });
   try {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': key }, body: JSON.stringify({ flow_key: flowToStop, action: 'stop', phone: stopPhone }) });
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': key }, body: JSON.stringify(b.start_phone ? { flow_key: flowToStop, action: 'start', phone: String(b.start_phone).replace(/\D/g, ''), variables: b.variables || {}, event_id: 'chk:' + Date.now() } : { flow_key: flowToStop, action: 'stop', phone: stopPhone }) });
     const t = await r.text();
     res.status(200).json({ ok: r.status !== 401 && !/No active external flow/.test(t), ...out, zenter_http: r.status, zenter_reply: t.slice(0, 200) });
   } catch (e) { res.status(200).json({ ok: false, ...out, error: e.message }); }
