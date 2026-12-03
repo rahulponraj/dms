@@ -26,6 +26,7 @@ async function sendTemplate(name, phone, userName, variables) {
 }
 
 module.exports = async (req, res) => {
+  if (L.cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   if (!L.configured()) return res.status(500).json({ error: 'Server is not configured.' });
   const admin = await L.requireAdmin(req); if (!admin) return res.status(401).json({ error: 'HQ sign-in required' + (req.__authWhy ? ' (' + req.__authWhy + ')' : '') });

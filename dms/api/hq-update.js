@@ -8,6 +8,7 @@ const J = require('../journey-core.js');
 const ALLOWED = ['accepted', 'lr', 'in_transit', 'delay', 'pod'];
 
 module.exports = async (req, res) => {
+  if (L.cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   if (!L.configured()) return res.status(500).json({ error: 'Server is not configured.' });
   const admin = await L.requireAdmin(req); if (!admin) return res.status(401).json({ error: 'HQ sign-in required' + (req.__authWhy ? ' (' + req.__authWhy + ')' : '') });
@@ -19,6 +20,7 @@ module.exports = async (req, res) => {
     if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
     if (r.noop) return res.status(200).json({ ok: true, noop: true, status: inv.status });
     if (b.event === 'pod' && b.media_url) Object.assign(r.patch, { pod_url: b.media_url, pod_note: null });
+    if (inv.wa_queued && ['accepted', 'lr'].includes(b.event)) r.patch.wa_queued = false;   // HQ handled it by phone: no need to send the queued WhatsApp
     r.messages = [];   // nothing was said on WhatsApp: keep the chat history truthful
     await L.persist(inv, r);
     let released = null; if (b.event === 'lr') released = await L.releaseQueue(inv.transporter_id);

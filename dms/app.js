@@ -1,3 +1,5 @@
+/* API server: same site on Vercel; a local copy (localhost) calls the live server. */
+const API_BASE = /\.vercel\.app$/.test(location.hostname) ? '' : (DMS_CONFIG.API_BASE || 'https://dms-green-three.vercel.app');
 let sb = supabase.createClient(DMS_CONFIG.SUPABASE_URL, DMS_CONFIG.SUPABASE_ANON_KEY);
 const $ = s => document.querySelector(s), today = () => new Date().toISOString().slice(0,10);
 const STEPS = [['imported','Imported'],['assigned','Assigned'],['accepted','Accepted'],['dispatched','Dispatched'],['in_transit','In transit'],['delivered','Delivered'],['closed','Closed']];
@@ -31,6 +33,7 @@ async function boot() {
   $('#nav').onclick = e => e.target.dataset.t && go(e.target.dataset.t, e.target.dataset.p);
   $('#view').onclick = e => { const el = e.target.closest('[data-drill]'); if (el) drill(el.dataset.drill, {t:el.dataset.t, d:el.dataset.d}); };
   await load(); go(nav[0][0], nav[0][2]);
+  if (p.role === 'admin') initAlerts();
 }
 async function load() {
   const [i,d,t] = await Promise.all([sb.from('invoices').select('*').order('invoice_date',{ascending:false}), sb.from('dealers').select('*').order('name'), sb.from('transporters').select('*').order('name')]);
@@ -182,7 +185,7 @@ async function openInvoice(id) {
     if (['dispatched','in_transit'].includes(i.status)) act += `<div class="form"><h4>Report a delay</h4><input id="dr" placeholder="Reason"><input id="dd" type="date" min="${today()}"><button class="btn" onclick="delay('${id}')">Submit delay</button></div><div class="form"><h4>Mark delivered</h4><input id="pf" type="file" accept="image/*,.pdf"><button class="btn primary" onclick="deliver('${id}')">Upload stamped POD</button></div>`;
   }
   $('#drawerBody').innerHTML = `<h3 style="font-size:26px">${esc(i.invoice_no)}</h3><p class="muted">${esc(dName(i.dealer_id))} · ₹${Number(i.amount||0).toLocaleString('en-IN')}</p>
-  <div class="route">${STEPS.map((s,n)=>`<div class="stop ${n<=idx?'done':''} ${n===idx?'now':''} ${late?'late':''}"><i></i>${s[1]}</div>`).join('')}</div>
+  <div class="routebar"><div class="route">${STEPS.map((s,n)=>`<div class="stop ${n<=idx?'done':''} ${n===idx?'now':''} ${late?'late':''}"><i></i>${s[1]}</div>`).join('')}</div><button class="btn refresh" type="button" title="Reload this invoice" onclick="reloadInvoice('${id}', this)">↻ Refresh</button></div>
   <div class="grid2"><div><span>Invoice date</span>${fmt(i.invoice_date)}</div><div><span>Expected delivery</span>${fmt(i.expected_date)}</div><div><span>Revised date</span>${fmt(i.revised_date)}</div><div><span>Transporter</span>${esc(tName(i.transporter_id))}</div><div><span>LR number</span>${esc(i.lr_no||'—')}</div><div><span>LR document</span>${await link(i.lr_url,'Open LR')}</div><div><span>POD</span>${await link(i.pod_url,'Open POD')} ${i.pod_status!=='none'?`(${i.pod_status})`:''}</div><div><span>Status</span>${pill(i)}</div>${i.invoice_pdf?`<div><span>Invoice PDF</span>${await link(i.invoice_pdf,'Open invoice')}</div>`:''}</div>
   ${itemsHtml(i)}${i.delay_reason?`<p><b>Delay:</b> ${esc(i.delay_reason)}</p>`:''}${i.discrepancy?`<p><b>Discrepancy:</b> ${esc(i.discrepancy)}</p>`:''}${i.pod_note?`<p><b>POD note:</b> ${esc(i.pod_note)}</p>`:''}${act}${admin?chatHtml(msgs):''}${admin&&sb.isDemo?simHtml(i):''}
   <h4>Activity</h4><div class="log">${(log||[]).map(l=>`<div><b>${esc(l.action)}</b> · ${esc(l.actor)}<br>${new Date(l.created_at).toLocaleString('en-IN')}${l.note?'<br>'+esc(l.note):''}</div>`).join('')||'No activity yet.'}</div>`;
@@ -205,11 +208,11 @@ async function notify(id, kind, note) {
   }
   try {
     const { data:{ session } } = await sb.auth.getSession();
-    const r = await fetch('/api/notify', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+session.access_token}, body:JSON.stringify({invoice_id:id, kind, note})});
+    const r = await fetch(API_BASE+'/api/notify', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+session.access_token}, body:JSON.stringify({invoice_id:id, kind, note})});
     const j = await r.json().catch(()=>({})); return r.ok ? j : {ok:false, error:j.error||('HTTP '+r.status)};
   } catch (e) { return {ok:false, error:e.message}; }
 }
-async function clearAlert(id) { await sb.from('invoices').update({escalated:false,escalation_note:null}).eq('id',id); await sb.from('activity_log').insert({invoice_id:id,actor:me.name||'HQ',action:'Alert handled by HQ'}); toast('Alert cleared'); closeDrawer(); refresh(); }
+async function clearAlert(id) { await sb.from('invoices').update({escalated:false,escalation_note:null}).eq('id',id); await sb.from('activity_log').insert({invoice_id:id,actor:me.name||'HQ',action:'Alert handled by HQ'}); toast('Alert cleared'); closeDrawer(); refresh(); if (typeof loadAlerts==='function') loadAlerts(); }
 
 /* Demo simulator: plays the transporter's WhatsApp. It sends the SAME events the Zenter workflow sends to /api/journey,
    through the same journey-core code, so the demo shows the real behaviour. */
@@ -495,7 +498,7 @@ async function hqUpdate(id, event) {
     await sb.from('invoices').update(x.patch).eq('id',id); await sb.from('activity_log').insert(x.log.map(l=>({invoice_id:id, actor:l.actor, action:l.action, note:l.note||null}))); r = {ok:true};
   } else {
     try { const { data:{ session } } = await sb.auth.getSession();
-      const res = await fetch('/api/hq-update', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+session.access_token}, body:JSON.stringify({invoice_id:id, event, ...d})});
+      const res = await fetch(API_BASE+'/api/hq-update', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+session.access_token}, body:JSON.stringify({invoice_id:id, event, ...d})});
       const j = await res.json().catch(()=>({})); r = res.ok ? j : {ok:false, error:j.error||('HTTP '+res.status)};
     } catch (e) { r = {ok:false, error:e.message}; }
   }
@@ -506,4 +509,49 @@ async function sendNow(id) {
   const r = await notify(id, 'send_now');
   toast(r.ok ? (r.sent ? 'WhatsApp request sent' : 'WhatsApp not sent: '+((r.zenter&&(r.zenter.detail||r.zenter.reason))||'unknown')) : 'Could not send: '+r.error);
   closeDrawer(); refresh();
+}
+
+/* Reload one invoice's latest status, WhatsApp replies and history without closing the drawer. */
+async function reloadInvoice(id, btn) { if (btn) { btn.disabled = true; btn.textContent = 'Refreshing…'; } await load(); await openInvoice(id); toast('Updated'); }
+
+/* ---------- Notifications: bell with unread count + running banner for open alerts (HQ) ---------- */
+const NOTE_RX = /^(ALERT|Rejected by transporter|Delay reported|Delivered, POD uploaded|WhatsApp not sent|WhatsApp queued)/;
+const seenKey = () => 'dms_seen_' + (me && me.id || 'x');
+const getSeen = () => { try { return localStorage.getItem(seenKey()) || ''; } catch { return ''; } };
+const setSeen = v => { try { localStorage.setItem(seenKey(), v); } catch {} };
+let notes = [], alertTimer;
+const noteKind = a => /^ALERT/.test(a) ? 'alert' : /Rejected|not sent/.test(a) ? 'warn' : 'info';
+async function loadAlerts() {
+  const [{ data: logs }, { data: esc_ }] = await Promise.all([
+    sb.from('activity_log').select('*').order('created_at', { ascending: false }).limit(150),
+    sb.from('invoices').select('*').eq('escalated', true) ]);
+  notes = (logs || []).filter(l => NOTE_RX.test(l.action || '')).slice(0, 40);
+  const seen = getSeen(), unread = notes.filter(n => !seen || n.created_at > seen).length, n = $('#bellN');
+  n.textContent = unread > 99 ? '99+' : unread; n.hidden = !unread;
+  $('#bell').setAttribute('aria-label', unread ? unread + ' new notifications' : 'Notifications');
+  const open = (esc_ || []).filter(i => ['assigned','accepted','dispatched','in_transit','delivered'].includes(i.status));
+  const bar = $('#alertBar');
+  if (!open.length) { bar.hidden = true; bar.innerHTML = ''; return; }
+  const items = open.map(i => `<button class="ab-item" type="button" onclick="openInvoice('${i.id}')"><b>${esc(i.invoice_no)}</b> · ${esc(tName(i.transporter_id))}: ${esc(i.escalation_note || 'Needs HQ attention')}</button>`).join('<span class="ab-sep" aria-hidden="true">•</span>');
+  bar.innerHTML = `<span class="ab-label">${open.length} alert${open.length > 1 ? 's' : ''}</span><div class="ab-track"><div class="ab-run${open.length > 1 || open[0].escalation_note?.length > 60 ? ' moving' : ''}">${items}${open.length > 1 ? '<span class="ab-sep" aria-hidden="true">•</span>' + items : ''}</div></div>`;
+  bar.hidden = false;
+}
+function renderBell() {
+  const seen = getSeen(), p = $('#bellPanel');
+  p.innerHTML = `<div class="bp-head"><b>Notifications</b><button class="link" type="button" id="bpAll">Mark all as read</button></div>` +
+    (notes.length ? `<ul>${notes.map(n => { const i = invoices.find(x => x.id === n.invoice_id); return `<li class="bp-${noteKind(n.action)}${!seen || n.created_at > seen ? ' new' : ''}"><button type="button" onclick="bellOpen('${n.invoice_id}')"><span class="bp-t"><b>${esc(i?.invoice_no || '')}</b> ${esc(n.action)}</span>${n.note ? `<span class="bp-n">${esc(n.note)}</span>` : ''}<span class="bp-d">${esc(n.actor || '')} · ${new Date(n.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></button></li>`; }).join('')}</ul>` : '<p class="muted bp-empty">No notifications yet.</p>');
+  $('#bpAll').onclick = () => { if (notes[0]) setSeen(notes[0].created_at); loadAlerts().then(renderBell); };
+}
+function bellOpen(id) { toggleBell(false); openInvoice(id); }
+function toggleBell(show) {
+  const p = $('#bellPanel'), b = $('#bell'); show = show === undefined ? p.hidden : show;
+  if (show) { renderBell(); p.hidden = false; b.setAttribute('aria-expanded', 'true'); if (notes[0]) setSeen(notes[0].created_at); $('#bellN').hidden = true; }
+  else { p.hidden = true; b.setAttribute('aria-expanded', 'false'); }
+}
+function initAlerts() {
+  $('#bellWrap').hidden = false;
+  $('#bell').onclick = e => { e.stopPropagation(); toggleBell(); };
+  document.addEventListener('click', e => { if (!$('#bellPanel').hidden && !e.target.closest('#bellWrap')) toggleBell(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#bellPanel').hidden) toggleBell(false); });
+  loadAlerts(); clearInterval(alertTimer); alertTimer = setInterval(loadAlerts, 60000);
 }

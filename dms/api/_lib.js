@@ -99,4 +99,15 @@ async function releaseQueue(tid) {
   return { invoice_no: inv.invoice_no, sent: z.sent };
 }
 
-module.exports = { env, configured, rest, json, body, findInvoice, persist, requireAdmin, digits, samePhone, getSettings, transporterByPhone, invoicesOf, setCurrent, zenter, stopJourney, startJourney, busyWith, releaseQueue };
+/* Lets the app also call the API when it is opened from a local copy (http://localhost / 127.0.0.1). Returns true for a preflight. */
+function cors(req, res) {
+  const o = req.headers.origin || '';
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o)) {
+    res.setHeader('Access-Control-Allow-Origin', o); res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization'); res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  }
+  if (req.method === 'OPTIONS') { res.status(204).end(); return true; }
+  return false;
+}
+
+module.exports = { cors, env, configured, rest, json, body, findInvoice, persist, requireAdmin, digits, samePhone, getSettings, transporterByPhone, invoicesOf, setCurrent, zenter, stopJourney, startJourney, busyWith, releaseQueue };

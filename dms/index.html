@@ -1,15 +1,15 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DMS · Delivery Management</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=4"></head><body>
+<link rel="stylesheet" href="styles.css?v=5"></head><body>
 <section id="login"><div class="login-card"><div class="brand"><span class="mark"></span>DMS</div>
 <h1>Every invoice, from dock to dealer.</h1><p class="muted">Sign in to track deliveries and proof of delivery.</p>
 <input id="email" type="email" placeholder="Email"><input id="pass" type="password" placeholder="Password">
 <button class="btn primary" id="loginBtn">Sign in</button><p id="loginErr" class="err"></p><div class="demo"><span class="muted">Presenting?</span><button class="btn sm primary" id="demoHQ">Demo as HQ (with WhatsApp simulator)</button><button class="btn sm" id="demoTR">Old transporter view</button></div></div></section>
 <div id="app" hidden><aside><div class="brand"><span class="mark"></span>DMS</div><nav id="nav"></nav><div class="who"><span id="who"></span><button class="link" id="logout">Sign out</button></div></aside>
-<main><header><h2 id="title"></h2><button class="link only-m" id="logout2">Sign out</button><div id="actions"></div></header><div id="view"></div></main></div>
+<main><header><h2 id="title"></h2><button class="link only-m" id="logout2">Sign out</button><div id="actions"></div><div class="bellwrap" id="bellWrap" hidden><button class="bell" id="bell" type="button" aria-label="Notifications" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="bell-n" id="bellN" hidden></span></button><div class="bell-panel" id="bellPanel" hidden></div></div></header><div class="alertbar" id="alertBar" hidden></div><div id="view"></div></main></div>
 <div id="drawer" class="drawer" hidden><div class="drawer-in"><button class="link close" onclick="closeDrawer()">Close</button><div id="drawerBody"></div></div></div>
 <div id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="config.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script><script src="journey-core.js?v=4"></script><script src="demo.js?v=4"></script><script src="app.js?v=4"></script></body></html>
+<script src="config.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script><script src="journey-core.js?v=4"></script><script src="demo.js?v=4"></script><script src="app.js?v=5"></script></body></html>
