@@ -32,7 +32,7 @@ async function loadAction(t, advance) {
   }
   let i = loads.findIndex(x => x.id === t.current_invoice_id); if (i < 0) i = 0; else if (advance) i = (i + 1) % loads.length;
   const cur = loads[i]; if (cur.id !== t.current_invoice_id) await L.setCurrent(t.id, cur.id);
-  return { ok: true, count: loads.length, invoice_no: cur.invoice_no, msg: J.loadMessage(cur, i + 1, loads.length) };
+  return { ok: true, count: loads.length, invoice_no: cur.invoice_no, msg: J.loadMessage(cur, i + 1, loads.length, loads) };
 }
 
 module.exports = async (req, res) => {
@@ -60,12 +60,26 @@ module.exports = async (req, res) => {
     if (event === 'pod' && b.media_url && !/^(https?:\/\/|pod\/)/.test(String(b.media_url).trim())) {
       const path = await fetchPodPhoto(b.media_url, inv.invoice_no); if (path) b.media_url = path;
     }
-    const d = { ...b }; if (event === 'help') d.hq_line = J.hqLine(await L.getSettings());
+    const d = { ...b }; let helpPool = [];
+    if (event === 'help') {   // the alert covers every open load of this transporter, not only the one in the current step
+      d.hq_line = J.hqLine(await L.getSettings());
+      helpPool = t ? await L.invoicesOf(t.id, J.OPEN) : [inv]; d.loads = J.loadList(helpPool.length ? helpPool : [inv]);
+    }
     const r = J.applyEvent(inv, event, d);
     if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
     await L.persist(inv, r);
-    // after the LR the load joins the status loop: make it the one the next status check asks about
-    if (event === 'lr' && !r.noop && inv.transporter_id) await L.setCurrent(inv.transporter_id, inv.id);
+    // Rotate: once the transporter answers about a load, the next status check asks about the NEXT load, so none is skipped.
+    if (t && !r.noop && ['in_transit', 'delay', 'pod'].includes(event)) {
+      const order = await L.invoicesOf(t.id, J.LOOP.concat(['delivered'])), loop = order.filter(x => J.LOOP.includes(x.status));
+      const k = order.findIndex(x => x.id === inv.id);
+      const next = order.slice(k + 1).concat(order.slice(0, k + 1)).find(x => J.LOOP.includes(x.status) && (x.id !== inv.id || loop.length === 1));
+      await L.setCurrent(t.id, next ? next.id : null);
+    }
+    // the help request also shows on the transporter's other open loads
+    if (event === 'help') {
+      const others = helpPool.filter(x => x.id !== inv.id);
+      if (others.length) await L.rest('activity_log', { method: 'POST', body: JSON.stringify(others.map(x => ({ invoice_id: x.id, actor: 'WhatsApp · transporter', action: 'Transporter asked HQ for help', note: 'Alert raised on ' + inv.invoice_no + '. Open loads: ' + d.loads }))) });
+    }
     // the transporter finished (or refused) a load's first steps: send any load that was queued behind it
     let released = null; if (['lr', 'rejected'].includes(event) && !r.noop) released = await L.releaseQueue(inv.transporter_id);
     const out = { ok: true, invoice_no: inv.invoice_no, event, status: r.patch.status || inv.status, noop: !!r.noop, pod_url: r.patch.pod_url || undefined };

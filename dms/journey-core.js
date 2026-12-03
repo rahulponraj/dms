@@ -21,7 +21,7 @@
     T8: { name: 'Closed', when: 'HQ approved the POD',
       text: 'Invoice {{invoice_no}} is closed. Thank you.' },
     T9: { name: 'Talk to HQ', when: 'Transporter tapped Talk to HQ',
-      text: 'HQ has been alerted about invoice {{invoice_no}} and will call you shortly.{{hq_line}}' },
+      text: 'HQ has been alerted and will call you shortly about your loads: {{loads}}.{{hq_line}}' },
   };
 
   /* Stages shown on the HQ Journey page, in order. `status` is the invoices.status that means "waiting at this stage". */
@@ -131,8 +131,9 @@
       messages.push(render('T6', inv)); log.push({ actor: 'Workflow', action: 'ALERT: no reply from transporter', note: 'Step: ' + step });
     }
     if (event === 'help') {
-      Object.assign(patch, { escalated: true, escalation_note: 'Transporter asked HQ for help on WhatsApp. Call them back.' });
-      messages.push(inMsg('Talk to HQ')); messages.push(render('T9', inv, { hq_line: d.hq_line || '' }));
+      const loads = d.loads || inv.invoice_no;
+      Object.assign(patch, { escalated: true, escalation_note: 'Transporter asked HQ for help on WhatsApp. Call them back. Open loads: ' + loads });
+      messages.push(inMsg('Talk to HQ')); messages.push(render('T9', inv, { hq_line: d.hq_line || '', loads }));
       log.push({ actor, action: 'ALERT: transporter asked HQ for help' });
     }
     return { ok: true, patch, log, messages };
@@ -141,11 +142,16 @@
   /* One WhatsApp conversation per transporter: loads that get the 12-hour status check, in a stable order. */
   const LOOP = ['dispatched', 'in_transit'];
   /* Text for the status check about one load, telling the transporter how many loads are open. */
-  function loadMessage(inv, pos, total) {
+  const LOAD_STATE = { assigned: 'waiting for Accept', accepted: 'waiting for LR', dispatched: 'dispatched', in_transit: 'in transit', delivered: 'delivered' };
+  /* all = every load in the status loop (oldest first). Lists them all, then asks about the one at position pos. */
+  function loadMessage(inv, pos, total, all) {
     const head = 'Status check for invoice ' + inv.invoice_no + ' (' + [inv.dealer, inv.city].filter(Boolean).join(', ') + ')' + (inv.lr_no ? ', LR ' + inv.lr_no : '') + '.';
-    const many = total > 1 ? ' You have ' + total + ' open loads, this is ' + pos + ' of ' + total + '. Tap "Other load" to update a different one.' : '';
-    return head + many + ' Where is this load now?';
+    if (!(total > 1)) return head + ' Where is this load now?';
+    const list = (all || []).map((x, i) => (i + 1) + '. ' + x.invoice_no + ' - ' + (LOAD_STATE[x.status] || x.status) + (x.id === inv.id ? '  <- this one' : '')).join('\n');
+    return 'You have ' + total + ' open loads' + (list ? ':\n' + list : '.') + '\n\n' + head + ' (' + pos + ' of ' + total + ') Where is this load now?\nThe next status check will ask about the next load. Tap "Other load" to update a different one now.';
   }
+  /* "TEST/0007 (in transit), TEST/0009 (dispatched)" for the Talk to HQ reply and alert. */
+  const loadList = loads => loads.map(x => x.invoice_no + ' (' + (LOAD_STATE[x.status] || x.status) + ')').join(', ');
   /* "Call HQ" line from the HQ contact settings. */
   function hqLine(st) {
     st = st || {}; const nums = [st.hq_phone, st.hq_phone_alt].filter(x => String(x || '').trim()).join(' or ');
@@ -161,6 +167,6 @@
     return { ok: false, status: 400, error: 'Unknown notification "' + kind + '".' };
   }
 
-  const api = { TEMPLATES, STAGES, EVENTS, OPEN, LOOP, render, applyEvent, applyHQ, loadMessage, hqLine, dateFromText, cleanLR };
+  const api = { TEMPLATES, STAGES, EVENTS, OPEN, LOOP, render, applyEvent, applyHQ, loadMessage, loadList, hqLine, dateFromText, cleanLR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.JourneyCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
