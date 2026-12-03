@@ -1,7 +1,7 @@
 let sb = supabase.createClient(DMS_CONFIG.SUPABASE_URL, DMS_CONFIG.SUPABASE_ANON_KEY);
 const $ = s => document.querySelector(s), today = () => new Date().toISOString().slice(0,10);
 const STEPS = [['imported','Imported'],['assigned','Assigned'],['accepted','Accepted'],['dispatched','Dispatched'],['in_transit','In transit'],['delivered','Delivered'],['closed','Closed']];
-let me, invoices = [], dealers = [], transporters = [], tab, filter = {q:'',s:'',t:'',d:''};
+let me, invoices = [], dealers = [], transporters = [], settings = {}, tab, filter = {q:'',s:'',t:'',d:''};
 const toast = m => { const t=$('#toast'); t.textContent=m; t.classList.add('on'); setTimeout(()=>t.classList.remove('on'),2600); };
 const fmt = d => d ? new Date(d+'T00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}) : '—';
 const due = i => i.revised_date || i.expected_date;
@@ -35,6 +35,7 @@ async function boot() {
 async function load() {
   const [i,d,t] = await Promise.all([sb.from('invoices').select('*').order('invoice_date',{ascending:false}), sb.from('dealers').select('*').order('name'), sb.from('transporters').select('*').order('name')]);
   invoices = i.data||[]; dealers = d.data||[]; transporters = t.data||[];
+  if (me && me.role==='admin') { const st = await sb.from('app_settings').select('*'); settings = {}; (st.data||[]).forEach(x=>settings[x.key]=x.value||''); settings.__missing = !!st.error; }
 }
 function go(t) {
   tab = t; document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
@@ -116,9 +117,10 @@ function dash() {
   <div class="kpis">${ins('On-time delivery',pc(S.ontime),'of delivered invoices')}${ins('Avg delivery time',S.avg==null?'—':S.avg+' days','invoice to delivery')}${ins('Value in transit',inr(S.value),'open invoices')}${ins('Delivered this month',thisMonth,'invoices')}</div>
   <div class="charts"><div class="panel"><h3>Transporter workload</h3>${stack(perf)}</div><div class="panel"><h3>Deliveries per month</h3>${cols(M.labels,M.vals,'var(--teal)')}</div>
   <div class="panel"><h3>Overdue ageing</h3>${ageing(c)}</div><div class="panel"><h3>Open invoices by state</h3>${hbars(Object.entries(st).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([s,n])=>({label:s,n,c:'var(--blue)'})))}</div></div></div>
+  ${hqContactPanel()}
   <div class="panel" style="margin-top:18px"><h3>Needs attention</h3>${table(invoices.filter(i=>overdue(i)||i.pod_status==='pending'||i.status==='rejected'||(i.escalated&&open_(i))).sort((a,b)=>late(b)-late(a)).slice(0,10))}<p><button class="link" data-drill="overdue">View all overdue →</button></p></div>
   <div class="panel" id="feed"><h3>Recent activity</h3><p class="muted">Loading…</p></div>`;
-  bindRows(); feed();
+  bindRows(); feed(); bindHqContact();
 }
 
 /* ---------- Transporter dashboard ---------- */
@@ -169,6 +171,8 @@ async function openInvoice(id) {
   let act = '';
   if (admin && i.status==='rejected') act += `<p class="warn"><b>Rejected by ${esc(tName(i.transporter_id))}</b>${i.reject_reason?': '+esc(i.reject_reason):''}. Choose another transporter below; they will get the WhatsApp request straight away.</p>`;
   if (admin && i.escalated && open_(i)) act += `<p class="warn"><b>No-reply alert.</b> ${esc(i.escalation_note||'The transporter did not answer the reminder.')} Call them, then <button class="link" onclick="clearAlert('${id}')">mark as handled</button>.</p>`;
+  if (admin && i.wa_queued && i.status==='assigned') act += `<p class="warn"><b>WhatsApp queued.</b> ${esc(tName(i.transporter_id))} is still answering another load, so this request goes out automatically once they accept it with an LR or reject it. <button class="link" onclick="sendNow('${id}')">Send now</button></p>`;
+  if (admin && ['assigned','accepted','dispatched','in_transit'].includes(i.status)) act += hqUpdateHtml(i);
   if (admin && ['imported','assigned','rejected'].includes(i.status)) act += `<div class="form"><h4>${i.status==='rejected'?'Reassign':'Assign'} transporter</h4>${i.suggested_transporter_id?`<span class="muted">Dealer\'s usual transporter: ${esc(tName(i.suggested_transporter_id))}</span>`:''}<select id="aT"><option value="">Select transporter</option>${transporters.map(t=>`<option value="${t.id}" ${t.id===i.transporter_id?'selected':''}>${esc(t.name)}</option>`).join('')}</select><button class="btn primary" onclick="assign('${id}')">Assign and send on WhatsApp</button></div>`;
   if (admin && i.pod_status==='pending') act += `<div class="form"><h4>Review proof of delivery</h4><input id="pN" placeholder="Note (required if rejecting)"><div style="display:flex;gap:8px"><button class="btn primary" onclick="podDecide('${id}',true)">Approve and close</button><button class="btn danger" onclick="podDecide('${id}',false)">Reject</button></div></div>`;
   if (!admin) {
@@ -194,7 +198,8 @@ function chatHtml(list) {
 async function notify(id, kind, note) {
   const i = invoices.find(x=>x.id===id);
   if (sb.isDemo) {
-    const t = transporters.find(x=>x.id===i.transporter_id), r = JourneyCore.applyHQ({...i, dealer:dName(i.dealer_id), city:dCity(i.dealer_id)}, kind, {note});
+    const t = transporters.find(x=>x.id===i.transporter_id), r = JourneyCore.applyHQ({...i, dealer:dName(i.dealer_id), city:dCity(i.dealer_id)}, kind==='send_now'?'assigned':kind, {note});
+    if (kind==='send_now') await sb.from('invoices').update({wa_queued:false}).eq('id',id);
     await sb.from('messages').insert(r.messages.map(m=>({invoice_id:id, direction:m.direction, kind:m.kind, body:m.body})));
     return {ok:true, sent:true, demo:true};
   }
@@ -250,7 +255,7 @@ async function assign(id) {
   await sb.from('activity_log').insert({invoice_id:id, actor:me.name||'HQ', action:'Assigned to '+tName(t)});
   const inv = invoices.find(x=>x.id===id); if (inv) inv.transporter_id = t;
   const r = await notify(id,'assigned');
-  toast(r.ok ? (r.sent ? 'Assigned. WhatsApp request sent to '+tName(t) : 'Assigned, but WhatsApp was not sent: '+((r.zenter&&(r.zenter.detail||r.zenter.reason))||'Zenter is not connected yet')) : 'Assigned, but WhatsApp failed: '+r.error);
+  toast(r.ok ? (r.queued ? 'Assigned. WhatsApp queued until '+tName(t)+' answers '+(r.waiting_for||[]).join(', ') : r.sent ? 'Assigned. WhatsApp request sent to '+tName(t) : 'Assigned, but WhatsApp was not sent: '+((r.zenter&&(r.zenter.detail||r.zenter.reason))||'Zenter is not connected yet')) : 'Assigned, but WhatsApp failed: '+r.error);
   closeDrawer(); refresh();
 }
 const delay = id => { const r=$('#dr').value,d=$('#dd').value; if(!r||!d) return toast('Add a reason and a revised date.'); step(id,{delay_reason:r,revised_date:d},'Delay reported',`${r} · new date ${d}`); };
@@ -397,7 +402,7 @@ async function saveReview(p, how) {
   const actor = me.name||'HQ'; await sb.from('activity_log').insert({invoice_id:r.data.id,actor,action:'Invoice imported from PDF'});
   if (tr) await sb.from('activity_log').insert({invoice_id:r.data.id,actor,action:'Assigned to '+tName(tr)});
   toast('Invoice saved'); await refresh(); closeDrawer();
-  if (tr) { const n = await notify(r.data.id,'assigned'); toast(n.ok ? (n.sent ? 'Saved. WhatsApp request sent to '+tName(tr) : 'Saved, but WhatsApp was not sent: '+((n.zenter&&(n.zenter.detail||n.zenter.reason))||'Zenter is not connected yet')) : 'Saved, but WhatsApp failed: '+n.error); await refresh(); }
+  if (tr) { const n = await notify(r.data.id,'assigned'); toast(n.ok ? (n.queued ? 'Saved. WhatsApp queued until '+tName(tr)+' answers '+(n.waiting_for||[]).join(', ') : n.sent ? 'Saved. WhatsApp request sent to '+tName(tr) : 'Saved, but WhatsApp was not sent: '+((n.zenter&&(n.zenter.detail||n.zenter.reason))||'Zenter is not connected yet')) : 'Saved, but WhatsApp failed: '+n.error); await refresh(); }
   else openInvoice(r.data.id);
 }
 const itemsHtml = i => (i.items&&i.items.length) ? `<h4>Articles</h4><div style="overflow-x:auto"><table class="items"><tr><th>Article</th><th>Qty</th><th>Pairs</th><th>Rate</th><th>Amount</th></tr>${i.items.map(x=>`<tr><td>${esc(x.desc)}</td><td>${x.qty} ${esc(x.uom||'')}</td><td>${x.pairs}</td><td>${inr(x.rate)}</td><td>${inr(x.taxable)}</td></tr>`).join('')}</table></div>` : '';
@@ -446,4 +451,59 @@ async function openDoc(path, label) {
   m.innerHTML=`<div class="docbox" role="dialog" aria-label="${esc(label||'Document')}"><div class="dochead"><b>${esc(label||'Document')}</b><span><a class="link" target="_blank" rel="noopener" href="${url}">Open in new tab</a><button class="btn" type="button" id="docX">Close</button></span></div><div class="docbody">${isPdf?`<iframe src="${url}" title="${esc(label||'Document')}"></iframe>`:`<img src="${url}" alt="${esc(label||'Document')}">`}</div></div>`;
   const close=()=>{m.remove();document.removeEventListener('keydown',esc_);}, esc_=e=>{if(e.key==='Escape')close();};
   m.addEventListener('click',e=>{if(e.target===m)close();}); document.body.appendChild(m); document.getElementById('docX').onclick=close; document.addEventListener('keydown',esc_);
+}
+
+/* ---------- HQ emergency contact (sent to transporters when they tap "Talk to HQ") ---------- */
+const HQK = [['hq_phone','Emergency phone','919876543210'],['hq_phone_alt','Second phone (optional)','919812345678'],['hq_hours','Working hours','9am to 7pm, Monday to Saturday'],['hq_note','Note for transporters','Call HQ for breakdowns, accidents or any problem with a load.']];
+function hqContactPanel() {
+  if (settings.__missing) return `<div class="panel" style="margin-top:18px"><h3>HQ emergency contact</h3><p class="warn">Run <b>migration_v4.sql</b> in Supabase to enable this.</p></div>`;
+  return `<div class="panel" style="margin-top:18px"><h3>HQ emergency contact</h3><p class="muted">Transporters get this when they tap "Talk to HQ" on WhatsApp. Changes apply to the next message.</p>
+  <div class="hqgrid">${HQK.map(([k,l,ph])=>`<label><span>${l}</span><input data-hq="${k}" value="${esc(settings[k]||'')}" placeholder="${esc(ph)}"></label>`).join('')}</div>
+  <button class="btn primary" id="hqSave">Save contact</button></div>`;
+}
+function bindHqContact() {
+  const b = $('#hqSave'); if (!b) return;
+  b.onclick = async () => {
+    const rows = [...document.querySelectorAll('[data-hq]')].map(e=>({key:e.dataset.hq, value:(e.dataset.hq.startsWith('hq_phone')?e.value.replace(/[^\d]/g,''):e.value.trim())}));
+    const ph = rows.find(r=>r.key==='hq_phone').value; if (ph && ph.length<10) return toast('Enter the full phone number with country code.');
+    const { error } = await sb.from('app_settings').upsert(rows.map(r=>({...r, updated_at:new Date().toISOString()})), {onConflict:'key'});
+    toast(error ? 'Could not save: '+error.message : 'HQ contact saved'); if (!error) rows.forEach(r=>settings[r.key]=r.value);
+  };
+}
+
+/* ---------- HQ updates on behalf of the transporter (lost phone, chat deleted, POD sent by email ...) ---------- */
+function hqUpdateHtml(i) {
+  const id = i.id, s = i.status, src = `<select id="hS">${['Phone call','Email','WhatsApp to HQ','Other'].map(x=>`<option>${x}</option>`).join('')}</select>`;
+  let h = '';
+  if (s==='assigned') h += `<button class="btn" onclick="hqUpdate('${id}','accepted')">Mark accepted</button>`;
+  if (['assigned','accepted'].includes(s)) h += `<div class="row2"><input id="hLr" placeholder="LR number"><input id="hLrf" type="file"></div><button class="btn" onclick="hqUpdate('${id}','lr')">Save LR and dispatch</button>`;
+  if (s==='dispatched') h += `<button class="btn" onclick="hqUpdate('${id}','in_transit')">Mark in transit</button>`;
+  if (['dispatched','in_transit'].includes(s)) h += `<div class="row2"><input id="hDr" placeholder="Delay reason"><input id="hDd" type="date" min="${today()}"></div><button class="btn" onclick="hqUpdate('${id}','delay')">Save delay</button>
+    <div class="row2"><input id="hPf" type="file" accept="image/*,.pdf"></div><button class="btn" onclick="hqUpdate('${id}','pod')">Mark delivered with POD</button>`;
+  return `<details class="form hqupd"><summary><b>Update for the transporter</b> <span class="muted">(phone call, email, lost phone)</span></summary><p class="muted">Records the step as if the transporter had answered on WhatsApp, marked as done by HQ.</p><label class="muted">How did they tell you? ${src}</label>${h}</details>`;
+}
+async function hqUpdate(id, event) {
+  const v = sel => ($(sel)||{}).value||'', f = sel => ($(sel)||{}).files?.[0], d = { source: v('#hS') };
+  if (event==='lr') { d.lr_no = v('#hLr').trim(); if (!d.lr_no) return toast('Enter the LR number.'); const file=f('#hLrf'); if (file) { const p=await upload(file,id,'lr'); if(!p) return; d.media_url=p; } }
+  if (event==='delay') { d.reason = v('#hDr').trim(); d.revised_date = v('#hDd'); if (!d.reason||!d.revised_date) return toast('Add a reason and a new date.'); }
+  if (event==='pod') { const file=f('#hPf'); if (!file) return toast('Choose the POD file they sent.'); const p=await upload(file,id,'pod'); if(!p) return; d.media_url=p; }
+  let r;
+  if (sb.isDemo) {
+    const i = invoices.find(x=>x.id===id), x = JourneyCore.applyEvent({...i, dealer:dName(i.dealer_id), city:dCity(i.dealer_id)}, event, d, (me.name||'HQ')+' for transporter ('+d.source+')');
+    if (!x.ok) return toast(x.error);
+    if (event==='pod') Object.assign(x.patch, {pod_url:d.media_url, pod_note:null});
+    await sb.from('invoices').update(x.patch).eq('id',id); await sb.from('activity_log').insert(x.log.map(l=>({invoice_id:id, actor:l.actor, action:l.action, note:l.note||null}))); r = {ok:true};
+  } else {
+    try { const { data:{ session } } = await sb.auth.getSession();
+      const res = await fetch('/api/hq-update', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+session.access_token}, body:JSON.stringify({invoice_id:id, event, ...d})});
+      const j = await res.json().catch(()=>({})); r = res.ok ? j : {ok:false, error:j.error||('HTTP '+res.status)};
+    } catch (e) { r = {ok:false, error:e.message}; }
+  }
+  toast(r.ok ? 'Updated for the transporter'+(r.released?' · queued load '+r.released.invoice_no+' sent':'') : 'Could not update: '+r.error);
+  if (r.ok) { closeDrawer(); refresh(); }
+}
+async function sendNow(id) {
+  const r = await notify(id, 'send_now');
+  toast(r.ok ? (r.sent ? 'WhatsApp request sent' : 'WhatsApp not sent: '+((r.zenter&&(r.zenter.detail||r.zenter.reason))||'unknown')) : 'Could not send: '+r.error);
+  closeDrawer(); refresh();
 }

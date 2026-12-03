@@ -93,3 +93,7 @@ img.map{width:100%;border:1px solid var(--line);border-radius:10px}.wa{display:f
 .docbody{flex:1;min-height:0;background:#f3f4f6;display:flex;align-items:center;justify-content:center;overflow:auto}
 .docbody iframe{width:100%;height:100%;border:0}.docbody img{max-width:100%;max-height:100%;object-fit:contain}
 button.link{background:none;border:0;padding:0;cursor:pointer;font:inherit;text-decoration:underline}
+
+.hqgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:10px 0}
+.hqgrid label{display:flex;flex-direction:column;gap:4px;font-size:13px}.hqgrid label span{color:#6b7280}
+.hqupd summary{cursor:pointer;padding:4px 0}.hqupd[open] summary{margin-bottom:8px}.hqupd .btn{margin:4px 0 10px}.hqupd select{margin-left:6px}

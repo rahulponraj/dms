@@ -42,7 +42,8 @@ function mockClient(role) {
     I.push(b);
   }
   const me = role==='admin' ? {id:'demo-admin',role:'admin',name:'HQ Admin'} : {id:'demo-tr',role:'transporter',name:'Smart Line Ops',transporter_id:tid('SMART LINE')};
-  const DB = {profiles:[me],transporters:T,dealers:D,invoices:I,activity_log:L,messages:MS};
+  const AS = [{key:'hq_phone',value:'919876543210'},{key:'hq_phone_alt',value:''},{key:'hq_hours',value:'9am to 7pm, Monday to Saturday'},{key:'hq_note',value:'Call HQ for breakdowns, accidents or any problem with a load.'}];
+  const DB = {profiles:[me],transporters:T,dealers:D,invoices:I,activity_log:L,messages:MS,app_settings:AS};
   class Q {
     constructor(t){this.t=t;this.op='select';this.f=[];}
     select(){return this} order(c,o={}){this.ord=[c,o.ascending!==false];return this} eq(c,v){this.f.push([c,v]);return this}

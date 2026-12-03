@@ -46,4 +46,57 @@ async function requireAdmin(req) {
   return { id: user.id, name: p[0].name || 'HQ' };
 }
 
-module.exports = { env, configured, rest, json, body, findInvoice, persist, requireAdmin };
+/* ---- one conversation per transporter ---- */
+const digits = v => String(v || '').replace(/\D/g, '');
+const samePhone = (a, b) => { a = digits(a); b = digits(b); return !!a && !!b && (a === b || a.slice(-10) === b.slice(-10)); };
+
+async function getSettings() {
+  const r = await json(await rest('app_settings?select=key,value')); const o = {};
+  if (Array.isArray(r)) r.forEach(x => { o[x.key] = x.value || ''; }); return o;
+}
+async function transporterByPhone(phone) {
+  const r = await json(await rest('transporters?select=id,name,whatsapp_no,phone,current_invoice_id'));
+  return Array.isArray(r) ? r.find(t => samePhone(t.whatsapp_no || t.phone, phone)) || null : null;
+}
+/* This transporter's invoices in the given statuses, oldest first (stable order for "1 of 3"). */
+async function invoicesOf(tid, statuses) {
+  const r = await json(await rest(`invoices?transporter_id=eq.${tid}&status=in.(${statuses.join(',')})&select=*,dealers(name,city)&order=created_at.asc,invoice_no.asc`));
+  return Array.isArray(r) ? r.map(x => { const d = x.dealers || {}; delete x.dealers; return { ...x, dealer: d.name, city: d.city }; }) : [];
+}
+async function setCurrent(tid, invId) { await rest(`transporters?id=eq.${tid}`, { method: 'PATCH', body: JSON.stringify({ current_invoice_id: invId }) }); }
+
+/* Zenter External Trigger (start / stop the transporter's journey run). */
+async function zenter(payload) {
+  const url = process.env.ZENTER_TRIGGER_URL, k = process.env.ZENTER_ORG_API_KEY || process.env.ZENTER_TRIGGER_TOKEN;
+  if (!url) return { sent: false, reason: 'Zenter URL not configured yet' };
+  try { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(k ? { 'x-api-key': k } : {}) }, body: JSON.stringify(payload) });
+    const t = await r.text(); return { sent: r.ok, http: r.status, detail: r.ok ? '' : t.slice(0, 200) };
+  } catch (e) { return { sent: false, reason: e.message }; }
+}
+const FLOW = () => process.env.ZENTER_FLOW_KEY || 'dms_transporter_journey';
+const stopJourney = phone => zenter({ flow_key: FLOW(), action: 'stop', phone: digits(phone) });
+/* Start the journey for one invoice. Any older run for this phone is stopped first: the new run asks about this
+   load, then joins the 12-hour status loop, which covers ALL the transporter's open loads. */
+async function startJourney(inv, kind, message, note) {
+  const phone = digits(inv.transporter_phone), st = await getSettings();
+  await stopJourney(phone);
+  return zenter({ flow_key: FLOW(), phone, action: 'start', name: inv.transporter_name || undefined, event_id: inv.id + ':' + kind + ':' + Date.now(),
+    variables: { invoice_no: inv.invoice_no, transporter: inv.transporter_name, dealer: inv.dealer, city: inv.city, units: inv.units, expected_date: inv.expected_date,
+      message, kind, note: note || '', phone, hq_phone: st.hq_phone || '', hq_line: require('../journey-core.js').hqLine(st) } });
+}
+/* A transporter is "busy" while a load waits for Accept or LR: a new load's WhatsApp would interrupt that step, so it queues. */
+async function busyWith(tid, exceptId) { return (await invoicesOf(tid, ['assigned', 'accepted'])).filter(i => i.id !== exceptId && !i.wa_queued); }
+/* Send the next queued load once the transporter is free. */
+async function releaseQueue(tid) {
+  if (!tid) return null;
+  if ((await busyWith(tid)).length) return null;
+  const q = (await invoicesOf(tid, ['assigned'])).filter(i => i.wa_queued)[0]; if (!q) return null;
+  const inv = await findInvoice({ invoice_id: q.id }); const J = require('../journey-core.js');
+  const m = J.applyHQ(inv, 'assigned', {}).messages;
+  const z = await startJourney(inv, 'assigned', m[0].body);
+  await rest(`invoices?id=eq.${q.id}`, { method: 'PATCH', body: JSON.stringify({ wa_queued: false }) });
+  await persist(inv, { messages: m, log: [{ actor: 'Workflow', action: (z.sent ? 'WhatsApp sent: ' : 'WhatsApp not sent: ') + 'T1', note: z.sent ? 'Queued load sent after the previous one was answered' : String(z.reason || z.detail || '').slice(0, 160) }] });
+  return { invoice_no: inv.invoice_no, sent: z.sent };
+}
+
+module.exports = { env, configured, rest, json, body, findInvoice, persist, requireAdmin, digits, samePhone, getSettings, transporterByPhone, invoicesOf, setCurrent, zenter, stopJourney, startJourney, busyWith, releaseQueue };
