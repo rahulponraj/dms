@@ -34,6 +34,51 @@ async function loadAction(t, advance) {
   return { ok: true, count: loads.length, invoice_no: cur.invoice_no, msg: J.loadMessage(cur, i + 1, loads.length, loads) };
 }
 
+/* A form value Zenter filled in, or '' (empty, or a {{placeholder}} Zenter left as it was). */
+const given = v => { const s = String(v == null ? '' : v).trim(); return /\{\{/.test(s) ? '' : s; };
+
+/* Which loads the transporter meant. text: "all", "1,3", "1 and 3", "2-4", or invoice numbers / their endings ("0009").
+   Numbers up to the list length are positions in the status-check list (same order as loadMessage). Empty: the current load. */
+function selectLoads(pool, text, current) {
+  const t = String(text || '').trim(); if (!t) return { list: [current], unknown: [] };
+  if (/^(all|every|sab|ellam)\b/i.test(t)) return { list: pool.slice(), unknown: [] };
+  const list = [], unknown = [], add = x => { if (x && !list.includes(x)) list.push(x); };
+  t.replace(/(\d+)\s*-\s*(\d+)/g, (m, a, b) => { a = +a; b = +b; if (a >= 1 && b <= pool.length && a <= b && b - a < 50) { for (let i = a; i <= b; i++) add(pool[i - 1]); return ' '; } return m; })
+    .split(/[\s,;&+]+|\band\b/i).map(x => x.trim()).filter(Boolean).forEach(tok => {
+      if (/^\d+$/.test(tok) && +tok >= 1 && +tok <= pool.length) return add(pool[+tok - 1]);
+      const m = pool.filter(x => x.invoice_no.toLowerCase() === tok.toLowerCase() || x.invoice_no.toLowerCase().endsWith(tok.toLowerCase()));
+      if (m.length === 1) add(m[0]); else unknown.push(tok);
+    });
+  return { list: list.length ? list : [current], unknown };
+}
+
+/* Apply one In transit / Delay / POD answer to several loads. POD photos: photo n goes to load n; with fewer photos
+   than loads the first photo is used for the rest (HQ checks it in POD review). */
+async function applyToMany(t, event, b, sel) {
+  let photos = [];
+  if (event === 'pod') {
+    for (const ref of [b.media_url, b.media_url2, b.media_url3].map(given).filter(Boolean)) {
+      photos.push(/^(https?:\/\/|pod\/)/.test(ref) ? ref : (await fetchPodPhoto(ref, sel.list[photos.length] ? sel.list[photos.length].invoice_no : sel.list[0].invoice_no)) || ref);
+    }
+  }
+  const done = [], failed = [], now = new Date().toISOString();
+  for (let i = 0; i < sel.list.length; i++) {
+    const inv = await L.findInvoice({ invoice_id: sel.list[i].id });
+    const d = { ...b }; if (event === 'pod') d.media_url = photos[i] || photos[0] || '';
+    const r = J.applyEvent(inv, event, d);
+    if (!r.ok) { failed.push(inv.invoice_no + ': ' + r.error); continue; }
+    if (sel.list.length > 1) r.log.forEach(l => { l.note = [l.note, 'one answer for ' + sel.list.length + ' loads'].filter(Boolean).join(' · '); });
+    await L.persist(inv, r);
+    await L.rest(`invoices?id=eq.${inv.id}`, { method: 'PATCH', body: JSON.stringify({ wa_checked_at: now }) });
+    done.push(inv.invoice_no);
+  }
+  const next_check = await L.planNextCheck(t.id);
+  const word = { in_transit: 'in transit', delay: 'delayed', pod: 'delivered' }[event];
+  const msg = (done.length ? 'Updated ' + done.length + (done.length > 1 ? ' loads' : ' load') + ' as ' + word + ': ' + done.join(', ') + '.' : 'Nothing was updated.')
+    + (sel.unknown.length ? ' Could not find: ' + sel.unknown.join(', ') + '.' : '') + (failed.length ? ' Not updated: ' + failed.join('; ') : '');
+  return { ok: done.length > 0, event, updated: done, unknown: sel.unknown, failed, next_check, msg };
+}
+
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   if (!L.configured()) return res.status(500).json({ error: 'Server is not configured. Set SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and ZENTER_API_KEY in Vercel.' });
@@ -55,6 +100,12 @@ module.exports = async (req, res) => {
       const pick = pool.find(x => x.id === t.current_invoice_id) || pool[0];
       if (!pick) return res.status(409).json({ ok: false, error: 'This transporter has no open load to update.' });
       inv = await L.findInvoice({ invoice_id: pick.id });
+      // One answer for several loads: "All in transit", or the load numbers typed in the Delay / POD form.
+      if (['in_transit', 'delay', 'pod'].includes(event)) {
+        const sel = event === 'in_transit' && /\ball\b/i.test(given(b.choice)) ? 'all' : given(b.loads);
+        const s = selectLoads(pool, sel, pick);
+        if (s.list.length > 1 || s.unknown.length) return res.status(200).json(await applyToMany(t, event, b, s));
+      }
     }
     if (event === 'pod' && b.media_url && !/^(https?:\/\/|pod\/)/.test(String(b.media_url).trim())) {
       const path = await fetchPodPhoto(b.media_url, inv.invoice_no); if (path) b.media_url = path;
