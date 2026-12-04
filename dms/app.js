@@ -105,7 +105,7 @@ async function snap() {
     document.body.appendChild(m); const close = () => { m.remove(); URL.revokeObjectURL(url); };
     $('#snDl').onclick = () => { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); toast('Snapshot downloaded'); };
     if (canShare) $('#snSh').onclick = async () => { try { await navigator.share({files:[file], title:'DMS delivery snapshot'}); } catch (e) {} };
-    $('#snX').onclick = close; m.onclick = e => e.target===m && close();
+    $('#snX').onclick = close; m.onclick = e => { if (e.target===m) close(); };
   } catch (e) { toast('Could not create the snapshot.'); }
 }
 
@@ -242,7 +242,7 @@ function simHtml(i) {
 }
 const OPEN_S = ['assigned','accepted','dispatched','in_transit','delivered'];
 function closeDrawer() { $('#drawer').hidden = true; }
-$('#drawer').onclick = e => e.target.id==='drawer' && closeDrawer();
+$('#drawer').onclick = e => { if (e.target.id==='drawer') closeDrawer(); };   // never return false here: it would cancel every click inside the drawer
 
 async function step(id, patch, action, note) {
   const { error } = await sb.from('invoices').update(patch).eq('id',id);
