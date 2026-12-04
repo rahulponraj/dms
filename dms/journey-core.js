@@ -3,25 +3,28 @@
    so what you present in the demo is the same logic the live backend runs.
    Works in Node (module.exports) and in the browser (window.JourneyCore). */
 (function (root) {
+  /* WhatsApp texts the transporter sees (Malayalam). Invoice / LR numbers and dates stay as they are. */
   const TEMPLATES = {
     T1: { name: 'Assignment', when: 'HQ assigns a transporter',
-      text: 'New load assigned.\nInvoice {{invoice_no}}\nDealer: {{dealer}}, {{city}}\nUnits: {{units}}\nExpected by: {{expected_date}}\nPlease reply Accept or Reject.', buttons: ['Accept', 'Reject'] },
+      text: 'പുതിയ ലോഡ് നൽകിയിരിക്കുന്നു.\nഇൻവോയ്സ് {{invoice_no}}\nഡീലർ: {{dealer}}, {{city}}\nയൂണിറ്റുകൾ: {{units}}\nഡെലിവറി തീയതി: {{expected_date}}\nസ്വീകരിക്കുന്നോ നിരസിക്കുന്നോ എന്ന് മറുപടി നൽകുക.', buttons: ['സ്വീകരിക്കുന്നു', 'നിരസിക്കുന്നു'] },
     T2: { name: 'LR request', when: 'Transporter accepted',
-      text: 'Thank you for accepting invoice {{invoice_no}}. Once the load is dispatched, type the LR number (letters and digits only, no spaces). You will be asked to confirm it.' },
-    T3: { name: 'Status check', when: '12 hours after dispatch, then every 12 hours',
-      text: 'Status update for invoice {{invoice_no}} ({{dealer}}). Where is the load now?', buttons: ['In transit', 'Delayed', 'Delivered'] },
-    T4: { name: 'Delay reason', when: 'Transporter chose Delayed',
-      text: 'Sorry to hear invoice {{invoice_no}} is delayed. Please choose the reason, then the new delivery date.', buttons: ['Vehicle breakdown', 'Traffic / weather', 'Dealer closed', 'Other'] },
-    T5: { name: 'POD request', when: 'Transporter chose Delivered',
-      text: 'Thank you for delivering invoice {{invoice_no}}. Please send the stamped POD (photo or PDF), and the Excel file if applicable.' },
+      text: 'ഇൻവോയ്സ് {{invoice_no}} സ്വീകരിച്ചതിന് നന്ദി. ലോഡ് ഡിസ്പാച്ച് ചെയ്ത ശേഷം താഴെയുള്ള ഫോമിൽ LR നമ്പറും LR ഫോട്ടോയും നൽകുക.' },
+    T3: { name: 'Status check', when: 'After dispatch, then every 12 hours (sent by the DMS)',
+      text: 'സ്റ്റാറ്റസ് ചെക്ക്: ഇൻവോയ്സ് {{invoice_no}} ({{dealer}}). ഈ ലോഡ് ഇപ്പോൾ എവിടെയാണ്?', buttons: ['യാത്രയിൽ', 'വൈകുന്നു', 'ഡെലിവർ ചെയ്തു', 'മറ്റൊരു ലോഡ്', 'HQ-യെ ബന്ധപ്പെടുക'] },
+    T4: { name: 'Delay form', when: 'Transporter chose Delayed',
+      text: 'വൈകുന്നതിൽ ഖേദിക്കുന്നു. താഴെയുള്ള ഫോമിൽ കാരണവും പുതിയ ഡെലിവറി തീയതിയും നൽകുക. ഒന്നിലധികം ലോഡുകൾ വൈകുന്നുണ്ടെങ്കിൽ ലിസ്റ്റിലെ നമ്പറുകൾ ടൈപ്പ് ചെയ്യുക (ഉദാ: 1,3 അല്ലെങ്കിൽ all). HQ ഡീലറെ അറിയിക്കും.' },
+    T5: { name: 'POD form', when: 'Transporter chose Delivered',
+      text: 'ഡെലിവർ ചെയ്തതിന് നന്ദി ✅ താഴെയുള്ള ഫോമിൽ ഡീലർ ഒപ്പിട്ട് സീൽ ചെയ്ത POD-യുടെ വ്യക്തമായ ഫോട്ടോ ചേർക്കുക. ഒന്നിലധികം ലോഡുകൾ ആണെങ്കിൽ ലിസ്റ്റിലെ നമ്പറുകൾ ടൈപ്പ് ചെയ്യുക (ഉദാ: 1,3 അല്ലെങ്കിൽ all), അവയുടെ POD-കൾ ഒരേ ഫോട്ടോയിൽ ഉൾപ്പെടുത്തുക.' },
     T6: { name: 'Escalation to HQ', when: 'No reply after the reminder',
-      text: 'We have not received your reply for invoice {{invoice_no}}. HQ has been notified and will contact you.' },
+      text: 'ഇൻവോയ്സ് {{invoice_no}}-നെക്കുറിച്ച് നിങ്ങളുടെ മറുപടി ലഭിച്ചിട്ടില്ല. HQ-യെ അറിയിച്ചിട്ടുണ്ട്, അവർ നിങ്ങളെ ബന്ധപ്പെടും.' },
     T7: { name: 'POD rejected', when: 'HQ rejected the POD',
-      text: 'The POD for invoice {{invoice_no}} was rejected: {{note}}. Please send it again.' },
+      text: 'ഇൻവോയ്സ് {{invoice_no}}-ന്റെ POD സ്വീകരിച്ചില്ല: {{note}}. ദയവായി വീണ്ടും അയയ്ക്കുക.' },
     T8: { name: 'Closed', when: 'HQ approved the POD',
-      text: 'Invoice {{invoice_no}} is closed. Thank you.' },
+      text: 'ഇൻവോയ്സ് {{invoice_no}} പൂർത്തിയായി. നന്ദി.' },
     T9: { name: 'Talk to HQ', when: 'Transporter tapped Talk to HQ',
-      text: 'HQ has been alerted and will call you shortly about your loads: {{loads}}.{{hq_line}}' },
+      text: 'HQ-യെ അറിയിച്ചിട്ടുണ്ട്, ഉടൻ നിങ്ങളെ വിളിക്കും. നിങ്ങളുടെ ലോഡുകൾ: {{loads}}.{{hq_line}}' },
+    T10: { name: 'In transit form', when: 'Transporter chose In transit',
+      text: 'ഏതൊക്കെ ലോഡുകളാണ് യാത്രയിലുള്ളത്? താഴെയുള്ള ഫോമിൽ ലിസ്റ്റിലെ നമ്പറുകൾ ടൈപ്പ് ചെയ്യുക (ഉദാ: 1,2 അല്ലെങ്കിൽ all). ഈ മെസേജിലെ ലോഡിന് മാത്രമാണെങ്കിൽ ഒഴിച്ചിടുക.' },
   };
 
   /* Stages shown on the HQ Journey page, in order. `status` is the invoices.status that means "waiting at this stage". */
@@ -100,7 +103,7 @@
       messages.push(inMsg('LR ' + lr, d.media_url)); log.push({ actor, action: 'LR updated and dispatched', note: lr });
     }
     if (event === 'in_transit') {
-      patch.status = 'in_transit'; messages.push(inMsg('In transit')); log.push({ actor, action: 'Marked in transit' });
+      patch.status = 'in_transit'; messages.push(inMsg('In transit')); messages.push(render('T10', inv)); log.push({ actor, action: 'Marked in transit' });
     }
     if (event === 'delay_reason') {
       const reason = String(d.reason || d.reply || '').trim(); if (!reason) return { ok: false, status: 400, error: 'reason is required for the "delay_reason" event.' };
@@ -142,20 +145,38 @@
   /* One WhatsApp conversation per transporter: loads that get the 12-hour status check, in a stable order. */
   const LOOP = ['dispatched', 'in_transit'];
   /* Text for the status check about one load, telling the transporter how many loads are open. */
-  const LOAD_STATE = { assigned: 'waiting for Accept', accepted: 'waiting for LR', dispatched: 'dispatched', in_transit: 'in transit', delivered: 'delivered' };
+  const LOAD_STATE = { assigned: 'സ്വീകരിക്കാൻ ബാക്കി', accepted: 'LR ബാക്കി', dispatched: 'ഡിസ്പാച്ച് ചെയ്തു', in_transit: 'യാത്രയിൽ', delivered: 'ഡെലിവർ ചെയ്തു' };
   /* all = every load in the status loop (oldest first). Lists them all, then asks about the one at position pos. */
   function loadMessage(inv, pos, total, all) {
-    const head = 'Status check for invoice ' + inv.invoice_no + ' (' + [inv.dealer, inv.city].filter(Boolean).join(', ') + ')' + (inv.lr_no ? ', LR ' + inv.lr_no : '') + '.';
-    if (!(total > 1)) return head + ' Where is this load now?';
-    const list = (all || []).map((x, i) => (i + 1) + '. ' + x.invoice_no + ' - ' + (LOAD_STATE[x.status] || x.status) + (x.id === inv.id ? '  <- this one' : '')).join('\n');
-    return 'You have ' + total + ' open loads' + (list ? ':\n' + list : '.') + '\n\n' + head + ' (' + pos + ' of ' + total + ') Where is this load now?\nAfter your answer I will ask about the next one. Tap "Other load" to choose a different load now.\nSeveral loads at once? Tap "All in transit", or choose Delayed / Delivered and type the load numbers (e.g. 1,3 or all).';
+    const head = 'ഇൻവോയ്സ് ' + inv.invoice_no + ' (' + [inv.dealer, inv.city].filter(Boolean).join(', ') + ')' + (inv.lr_no ? ', LR ' + inv.lr_no : '');
+    if (!(total > 1)) return 'സ്റ്റാറ്റസ് ചെക്ക്: ' + head + '. ഈ ലോഡ് ഇപ്പോൾ എവിടെയാണ്?';
+    const list = (all || []).map((x, i) => (i + 1) + '. ' + x.invoice_no + ' - ' + (LOAD_STATE[x.status] || x.status) + (x.id === inv.id ? '  ← ഇത്' : '')).join('\n');
+    return 'നിങ്ങൾക്ക് ' + total + ' ഓപ്പൺ ലോഡുകൾ ഉണ്ട്' + (list ? ':\n' + list : '.') + '\n\nസ്റ്റാറ്റസ് ചെക്ക് (' + pos + '/' + total + '): ' + head + '. ഈ ലോഡ് ഇപ്പോൾ എവിടെയാണ്?\n'
+      + 'ഒന്നിലധികം ലോഡുകൾക്ക് ഒരുമിച്ച്: സ്റ്റാറ്റസ് തിരഞ്ഞെടുത്ത് ഫോമിൽ ലോഡ് നമ്പറുകൾ ടൈപ്പ് ചെയ്യുക (ഉദാ: 1,3 അല്ലെങ്കിൽ all).\n'
+      + 'മറ്റൊരു ലോഡ് തിരഞ്ഞെടുക്കാൻ "മറ്റൊരു ലോഡ്" ടാപ്പ് ചെയ്യുക. നിങ്ങളുടെ മറുപടിക്ക് ശേഷം അടുത്ത ലോഡിനെക്കുറിച്ച് ചോദിക്കും.';
   }
+  /* Reply after the transporter's answer (In transit / Delay / POD), shown on WhatsApp and in the DMS chat. */
+  function doneMessage(event, done, info) {
+    info = info || {}; const list = done.join(', ');
+    let m = !done.length ? 'ഒന്നും അപ്ഡേറ്റ് ചെയ്തില്ല.'
+      : event === 'in_transit' ? 'ശരി 👍 യാത്രയിലാണെന്ന് രേഖപ്പെടുത്തി: ' + list + '.'
+      : event === 'delay' ? 'ശരി, വൈകുന്നതായി രേഖപ്പെടുത്തി: ' + list + '.' + (info.date ? ' പുതിയ ഡെലിവറി തീയതി: ' + info.date + '.' : '') + ' HQ ഡീലറെ അറിയിക്കും.'
+      : event === 'pod' ? 'നന്ദി! ✅ ഡെലിവർ ചെയ്തതായി രേഖപ്പെടുത്തി: ' + list + '. HQ POD പരിശോധിക്കും.'
+      : event === 'lr' ? 'നന്ദി! ഇൻവോയ്സ് ' + list + '-ന്റെ LR ' + (info.lr || '') + ' രേഖപ്പെടുത്തി, ലോഡ് ഡിസ്പാച്ച് ചെയ്തതായി മാർക്ക് ചെയ്തു.'
+      : event === 'rejected' ? 'ശരി, ഇൻവോയ്സ് ' + list + ' നിരസിച്ചതായി HQ-യെ അറിയിച്ചു.'
+      : 'ശരി, രേഖപ്പെടുത്തി: ' + list + '.';
+    if (info.unknown && info.unknown.length) m += ' കണ്ടെത്താനായില്ല: ' + info.unknown.join(', ') + '.';
+    if (info.failed && info.failed.length) m += ' അപ്ഡേറ്റ് ചെയ്തില്ല: ' + info.failed.join('; ');
+    return m;
+  }
+  const NO_LOADS = 'ഇപ്പോൾ നിങ്ങൾക്ക് ഓപ്പൺ ലോഡുകളൊന്നുമില്ല. നന്ദി!';
+
   /* "TEST/0007 (in transit), TEST/0009 (dispatched)" for the Talk to HQ reply and alert. */
   const loadList = loads => loads.map(x => x.invoice_no + ' (' + (LOAD_STATE[x.status] || x.status) + ')').join(', ');
   /* "Call HQ" line from the HQ contact settings. */
   function hqLine(st) {
     st = st || {}; const nums = [st.hq_phone, st.hq_phone_alt].filter(x => String(x || '').trim()).join(' or ');
-    return nums ? ' Urgent? Call HQ on ' + nums + (st.hq_hours ? ' (' + st.hq_hours + ')' : '') + '.' + (st.hq_note ? ' ' + st.hq_note : '') : '';
+    return nums ? ' അടിയന്തരമാണെങ്കിൽ HQ-യെ വിളിക്കുക: ' + nums + (st.hq_hours ? ' (' + st.hq_hours + ')' : '') + '.' + (st.hq_note ? ' ' + st.hq_note : '') : '';
   }
 
   /* HQ-side events (called from the app via api/notify.js). */
@@ -167,6 +188,6 @@
     return { ok: false, status: 400, error: 'Unknown notification "' + kind + '".' };
   }
 
-  const api = { TEMPLATES, STAGES, EVENTS, OPEN, LOOP, render, applyEvent, applyHQ, loadMessage, loadList, hqLine, dateFromText, cleanLR };
+  const api = { TEMPLATES, STAGES, EVENTS, OPEN, LOOP, render, applyEvent, applyHQ, loadMessage, doneMessage, NO_LOADS, loadList, hqLine, dateFromText, cleanLR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.JourneyCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

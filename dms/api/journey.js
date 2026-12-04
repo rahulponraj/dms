@@ -27,7 +27,7 @@ async function fetchPodPhoto(ref, invoiceNo) {
    set when it sent this check (api/tick); advance=true is the "Other load" button: the next load in the list. */
 async function loadAction(t, advance) {
   const loads = await L.invoicesOf(t.id, J.LOOP);
-  if (!loads.length) return { ok: true, count: 0, msg: 'You have no open loads right now. Thank you!' };
+  if (!loads.length) return { ok: true, count: 0, msg: J.NO_LOADS };
   let i = loads.findIndex(x => x.id === t.current_invoice_id);
   if (i < 0) i = loads.indexOf([...loads].sort(L.byCheck)[0]); else if (advance) i = (i + 1) % loads.length;
   const cur = loads[i]; if (cur.id !== t.current_invoice_id) await L.setCurrent(t.id, cur.id);
@@ -41,7 +41,7 @@ const given = v => { const s = String(v == null ? '' : v).trim(); return /\{\{/.
    Numbers up to the list length are positions in the status-check list (same order as loadMessage). Empty: the current load. */
 function selectLoads(pool, text, current) {
   const t = String(text || '').trim(); if (!t) return { list: [current], unknown: [] };
-  if (/^(all|every|sab|ellam)\b/i.test(t)) return { list: pool.slice(), unknown: [] };
+  if (/^(all|every|sab|ellam)\b/i.test(t) || /^എല്ലാ/.test(t)) return { list: pool.slice(), unknown: [] };
   const list = [], unknown = [], add = x => { if (x && !list.includes(x)) list.push(x); };
   t.replace(/(\d+)\s*-\s*(\d+)/g, (m, a, b) => { a = +a; b = +b; if (a >= 1 && b <= pool.length && a <= b && b - a < 50) { for (let i = a; i <= b; i++) add(pool[i - 1]); return ' '; } return m; })
     .split(/[\s,;&+]+|\band\b/i).map(x => x.trim()).filter(Boolean).forEach(tok => {
@@ -61,22 +61,27 @@ async function applyToMany(t, event, b, sel) {
       photos.push(/^(https?:\/\/|pod\/)/.test(ref) ? ref : (await fetchPodPhoto(ref, sel.list[photos.length] ? sel.list[photos.length].invoice_no : sel.list[0].invoice_no)) || ref);
     }
   }
-  const done = [], failed = [], now = new Date().toISOString();
+  const done = [], failed = [], now = new Date().toISOString(); let date = '', last = null;
   for (let i = 0; i < sel.list.length; i++) {
     const inv = await L.findInvoice({ invoice_id: sel.list[i].id });
     const d = { ...b }; if (event === 'pod') d.media_url = photos[i] || photos[0] || '';
     const r = J.applyEvent(inv, event, d);
     if (!r.ok) { failed.push(inv.invoice_no + ': ' + r.error); continue; }
+    if (r.patch.revised_date) date = r.patch.revised_date;
+    last = { invoice_no: inv.invoice_no, status: r.patch.status || inv.status, pod_url: r.patch.pod_url || undefined, noop: !!r.noop };
     if (sel.list.length > 1) r.log.forEach(l => { l.note = [l.note, 'one answer for ' + sel.list.length + ' loads'].filter(Boolean).join(' · '); });
     await L.persist(inv, r);
     await L.rest(`invoices?id=eq.${inv.id}`, { method: 'PATCH', body: JSON.stringify({ wa_checked_at: now }) });
-    done.push(inv.invoice_no);
+    done.push(inv);
   }
   const next_check = await L.planNextCheck(t.id);
-  const word = { in_transit: 'in transit', delay: 'delayed', pod: 'delivered' }[event];
-  const msg = (done.length ? 'Updated ' + done.length + (done.length > 1 ? ' loads' : ' load') + ' as ' + word + ': ' + done.join(', ') + '.' : 'Nothing was updated.')
-    + (sel.unknown.length ? ' Could not find: ' + sel.unknown.join(', ') + '.' : '') + (failed.length ? ' Not updated: ' + failed.join('; ') : '');
-  return { ok: done.length > 0, event, updated: done, unknown: sel.unknown, failed, next_check, msg };
+  const msg = J.doneMessage(event, done.map(x => x.invoice_no), { date, unknown: sel.unknown, failed });
+  // the confirmation the transporter gets on WhatsApp, also kept in each load's chat in the DMS
+  for (const inv of done) await L.persist(inv, { messages: [{ direction: 'out', kind: 'done', body: msg }] });
+  const out = { ok: done.length > 0, event, updated: done.map(x => x.invoice_no), unknown: sel.unknown, failed, next_check, msg };
+  if (done.length === 1 && last) Object.assign(out, last);   // one load: same fields as before (invoice_no, status, pod_url)
+  if (!done.length) out.error = failed.join('; ') || 'nothing updated';
+  return out;
 }
 
 module.exports = async (req, res) => {
@@ -103,8 +108,7 @@ module.exports = async (req, res) => {
       // One answer for several loads: "All in transit", or the load numbers typed in the Delay / POD form.
       if (['in_transit', 'delay', 'pod'].includes(event)) {
         const sel = event === 'in_transit' && /\ball\b/i.test(given(b.choice)) ? 'all' : given(b.loads);
-        const s = selectLoads(pool, sel, pick);
-        if (s.list.length > 1 || s.unknown.length) return res.status(200).json(await applyToMany(t, event, b, s));
+        return res.status(200).json(await applyToMany(t, event, b, selectLoads(pool, sel, pick)));
       }
     }
     if (event === 'pod' && b.media_url && !/^(https?:\/\/|pod\/)/.test(String(b.media_url).trim())) {
@@ -133,6 +137,11 @@ module.exports = async (req, res) => {
     let released = null; if (['lr', 'rejected'].includes(event) && !r.noop) released = await L.releaseQueue(inv.transporter_id);
     const out = { ok: true, invoice_no: inv.invoice_no, event, status: r.patch.status || inv.status, noop: !!r.noop, pod_url: r.patch.pod_url || undefined };
     if (event === 'help') out.msg = r.messages[r.messages.length - 1].body;
+    // LR / Reject from the journey flow: a confirmation for WhatsApp, also kept in the DMS chat
+    if (['lr', 'rejected'].includes(event) && !r.noop) {
+      out.msg = J.doneMessage(event, [inv.invoice_no], { lr: r.patch.lr_no });
+      await L.persist(inv, { messages: [{ direction: 'out', kind: 'done', body: out.msg }] });
+    }
     if (released) out.released = released;
     if (next_check !== undefined) out.next_check = next_check;
     res.status(200).json(out);
