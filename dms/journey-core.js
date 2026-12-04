@@ -148,7 +148,7 @@
     const head = 'Status check for invoice ' + inv.invoice_no + ' (' + [inv.dealer, inv.city].filter(Boolean).join(', ') + ')' + (inv.lr_no ? ', LR ' + inv.lr_no : '') + '.';
     if (!(total > 1)) return head + ' Where is this load now?';
     const list = (all || []).map((x, i) => (i + 1) + '. ' + x.invoice_no + ' - ' + (LOAD_STATE[x.status] || x.status) + (x.id === inv.id ? '  <- this one' : '')).join('\n');
-    return 'You have ' + total + ' open loads' + (list ? ':\n' + list : '.') + '\n\n' + head + ' (' + pos + ' of ' + total + ') Where is this load now?\nThe next status check will ask about the next load. Tap "Other load" to update a different one now.';
+    return 'You have ' + total + ' open loads' + (list ? ':\n' + list : '.') + '\n\n' + head + ' (' + pos + ' of ' + total + ') Where is this load now?\nAfter your answer I will ask about the next one. Tap "Other load" to choose a different load now.';
   }
   /* "TEST/0007 (in transit), TEST/0009 (dispatched)" for the Talk to HQ reply and alert. */
   const loadList = loads => loads.map(x => x.invoice_no + ' (' + (LOAD_STATE[x.status] || x.status) + ')').join(', ');

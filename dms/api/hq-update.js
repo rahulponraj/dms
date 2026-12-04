@@ -22,7 +22,9 @@ module.exports = async (req, res) => {
     if (b.event === 'pod' && b.media_url) Object.assign(r.patch, { pod_url: b.media_url, pod_note: null });
     if (inv.wa_queued && ['accepted', 'lr'].includes(b.event)) r.patch.wa_queued = false;   // HQ handled it by phone: no need to send the queued WhatsApp
     r.messages = [];   // nothing was said on WhatsApp: keep the chat history truthful
+    if (['lr', 'in_transit', 'delay', 'pod'].includes(b.event)) r.patch.wa_checked_at = new Date().toISOString();   // counts as a report: no status check needed for it now
     await L.persist(inv, r);
+    if (r.patch.wa_checked_at) await L.planNextCheck(inv.transporter_id);
     let released = null; if (b.event === 'lr') released = await L.releaseQueue(inv.transporter_id);
     res.status(200).json({ ok: true, status: r.patch.status || inv.status, released });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }

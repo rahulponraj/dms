@@ -74,12 +74,14 @@ async function zenter(payload) {
   } catch (e) { return { sent: false, reason: e.message }; }
 }
 const FLOW = () => process.env.ZENTER_FLOW_KEY || 'dms_transporter_journey';
+const STATUS_FLOW = () => process.env.ZENTER_STATUS_FLOW_KEY || 'dms_status_check';
 const stopJourney = phone => zenter({ flow_key: FLOW(), action: 'stop', phone: digits(phone) });
-/* Start the journey for one invoice. Any older run for this phone is stopped first: the new run asks about this
-   load, then joins the 12-hour status loop, which covers ALL the transporter's open loads. */
+const stopStatus = phone => zenter({ flow_key: STATUS_FLOW(), action: 'stop', phone: digits(phone) });
+/* Start the journey for one invoice (T1 Accept/Reject, then the LR). Any older journey or status-check run for this
+   phone is stopped first. Status checks are NOT part of this run: the DMS sends them (see sendStatusCheck / api/tick). */
 async function startJourney(inv, kind, message, note) {
   const phone = digits(inv.transporter_phone), st = await getSettings();
-  await stopJourney(phone);
+  await stopStatus(phone); await stopJourney(phone);
   return zenter({ flow_key: FLOW(), phone, action: 'start', name: inv.transporter_name || undefined, event_id: inv.id + ':' + kind + ':' + Date.now(),
     variables: { invoice_no: inv.invoice_no, transporter: inv.transporter_name, dealer: inv.dealer, city: inv.city, units: inv.units, expected_date: inv.expected_date,
       message, kind, note: note || '', phone, hq_phone: st.hq_phone || '', hq_line: require('../journey-core.js').hqLine(st) } });
@@ -99,6 +101,40 @@ async function releaseQueue(tid) {
   return { invoice_no: inv.invoice_no, sent: z.sent };
 }
 
+/* ---- status checks, driven by the DMS ----
+   Every load in the status loop (dispatched / in transit) has wa_checked_at: when the transporter (or HQ for them) last
+   reported on it. A load is "due" when that is older than DMS_CHECK_MINUTES (default 720 = 12 hours).
+   transporters.next_check_at says when to send the next status check; api/tick (called every minute) sends it. */
+const CHECK_MIN = () => Math.max(1, Number(process.env.DMS_CHECK_MINUTES) || 720);
+const NEXT_GAP_MIN = 1;   // after an answer, the next due load is asked about one minute later
+const minutesFrom = (t, min) => new Date(new Date(t).getTime() + min * 60000).toISOString();
+const isDue = (inv, now = Date.now()) => !inv.wa_checked_at || now - new Date(inv.wa_checked_at).getTime() >= CHECK_MIN() * 60000 - 30000;
+/* oldest report first, never-reported first of all, then oldest load */
+const byCheck = (a, b) => (a.wa_checked_at || '') < (b.wa_checked_at || '') ? -1 : (a.wa_checked_at || '') > (b.wa_checked_at || '') ? 1 : (a.created_at < b.created_at ? -1 : 1);
+const LOOP_ST = ['dispatched', 'in_transit'];
+async function setNextCheck(tid, iso) { await rest(`transporters?id=eq.${tid}`, { method: 'PATCH', body: JSON.stringify({ next_check_at: iso }) }); }
+/* After a report on one load: ask about the next due load in a minute, or wait until the oldest report is due again. */
+async function planNextCheck(tid) {
+  if (!tid) return null;
+  const loads = await invoicesOf(tid, LOOP_ST); let at = null;
+  if (loads.some(x => isDue(x))) at = minutesFrom(Date.now(), NEXT_GAP_MIN);
+  else if (loads.length) at = minutesFrom([...loads].sort(byCheck)[0].wa_checked_at, CHECK_MIN());
+  await setNextCheck(tid, at); return at;
+}
+/* Send one status check now: picks the load reported on longest ago, makes it the current load, starts the status flow. */
+async function sendStatusCheck(t) {
+  const loads = (await invoicesOf(t.id, LOOP_ST)).sort(byCheck);
+  if (!loads.length) { await setNextCheck(t.id, null); return { sent: false, reason: 'no open loads' }; }
+  const pick = loads[0]; await setCurrent(t.id, pick.id);
+  await setNextCheck(t.id, minutesFrom(Date.now(), CHECK_MIN()));   // no answer: ask again after the check interval
+  const phone = digits(t.whatsapp_no || t.phone), st = await getSettings();
+  await stopStatus(phone);
+  const z = await zenter({ flow_key: STATUS_FLOW(), phone, action: 'start', name: t.name || undefined, event_id: 'chk:' + t.id + ':' + Date.now(),
+    variables: { phone, transporter: t.name, invoice_no: pick.invoice_no, hq_line: require('../journey-core.js').hqLine(st) } });
+  await persist(pick, { log: [{ actor: 'Workflow', action: (z.sent ? 'WhatsApp sent: ' : 'WhatsApp not sent: ') + 'status check', note: z.sent ? (loads.length > 1 ? loads.length + ' open loads' : null) : String(z.reason || z.detail || '').slice(0, 160) }] });
+  return { sent: z.sent, invoice_no: pick.invoice_no };
+}
+
 /* Lets the app also call the API when it is opened from a local copy (http://localhost / 127.0.0.1). Returns true for a preflight. */
 function cors(req, res) {
   const o = req.headers.origin || '';
@@ -110,4 +146,5 @@ function cors(req, res) {
   return false;
 }
 
-module.exports = { cors, env, configured, rest, json, body, findInvoice, persist, requireAdmin, digits, samePhone, getSettings, transporterByPhone, invoicesOf, setCurrent, zenter, stopJourney, startJourney, busyWith, releaseQueue };
+module.exports = { cors, env, configured, rest, json, body, findInvoice, persist, requireAdmin, digits, samePhone, getSettings, transporterByPhone, invoicesOf, setCurrent, zenter, stopJourney, stopStatus, startJourney, busyWith, releaseQueue,
+  CHECK_MIN, isDue, byCheck, setNextCheck, planNextCheck, sendStatusCheck };

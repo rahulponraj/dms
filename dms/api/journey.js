@@ -23,14 +23,13 @@ async function fetchPodPhoto(ref, invoiceNo) {
   } catch (e) { console.log('getMedia error', e.message); return null; }
 }
 
-/* Status-check text for the transporter's current load (advance=true moves to the next one: the "Other load" button). */
+/* Status-check text (the status-check flow's first API call). Asks about the transporter's current load, which the DMS
+   set when it sent this check (api/tick); advance=true is the "Other load" button: the next load in the list. */
 async function loadAction(t, advance) {
   const loads = await L.invoicesOf(t.id, J.LOOP);
-  if (!loads.length) {
-    await L.stopJourney(t.whatsapp_no || t.phone);   // nothing left to check: end this transporter's run
-    return { ok: true, count: 0, msg: 'You have no open loads right now. Thank you!' };
-  }
-  let i = loads.findIndex(x => x.id === t.current_invoice_id); if (i < 0) i = 0; else if (advance) i = (i + 1) % loads.length;
+  if (!loads.length) return { ok: true, count: 0, msg: 'You have no open loads right now. Thank you!' };
+  let i = loads.findIndex(x => x.id === t.current_invoice_id);
+  if (i < 0) i = loads.indexOf([...loads].sort(L.byCheck)[0]); else if (advance) i = (i + 1) % loads.length;
   const cur = loads[i]; if (cur.id !== t.current_invoice_id) await L.setCurrent(t.id, cur.id);
   return { ok: true, count: loads.length, invoice_no: cur.invoice_no, msg: J.loadMessage(cur, i + 1, loads.length, loads) };
 }
@@ -68,12 +67,11 @@ module.exports = async (req, res) => {
     const r = J.applyEvent(inv, event, d);
     if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
     await L.persist(inv, r);
-    // Rotate: once the transporter answers about a load, the next status check asks about the NEXT load, so none is skipped.
-    if (t && !r.noop && ['in_transit', 'delay', 'pod'].includes(event)) {
-      const order = await L.invoicesOf(t.id, J.LOOP.concat(['delivered'])), loop = order.filter(x => J.LOOP.includes(x.status));
-      const k = order.findIndex(x => x.id === inv.id);
-      const next = order.slice(k + 1).concat(order.slice(0, k + 1)).find(x => J.LOOP.includes(x.status) && (x.id !== inv.id || loop.length === 1));
-      await L.setCurrent(t.id, next ? next.id : null);
+    // A report on a load: remember when, then plan the next status check (the next due load in a minute, else later).
+    let next_check = undefined;
+    if (['lr', 'in_transit', 'delay', 'pod'].includes(event)) {
+      await L.rest(`invoices?id=eq.${inv.id}`, { method: 'PATCH', body: JSON.stringify({ wa_checked_at: new Date().toISOString() }) });
+      next_check = await L.planNextCheck(inv.transporter_id);
     }
     // the help request also shows on the transporter's other open loads
     if (event === 'help') {
@@ -85,6 +83,7 @@ module.exports = async (req, res) => {
     const out = { ok: true, invoice_no: inv.invoice_no, event, status: r.patch.status || inv.status, noop: !!r.noop, pod_url: r.patch.pod_url || undefined };
     if (event === 'help') out.msg = r.messages[r.messages.length - 1].body;
     if (released) out.released = released;
+    if (next_check !== undefined) out.next_check = next_check;
     res.status(200).json(out);
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 };
