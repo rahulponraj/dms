@@ -106,7 +106,9 @@ async function releaseQueue(tid) {
    reported on it. A load is "due" when that is older than DMS_CHECK_MINUTES (default 720 = 12 hours).
    transporters.next_check_at says when to send the next status check; api/tick (called every minute) sends it. */
 const CHECK_MIN = () => Math.max(1, Number(process.env.DMS_CHECK_MINUTES) || 720);
-const NEXT_GAP_MIN = 1;   // after an answer, the next due load is asked about one minute later
+// after an answer, the next due load (or a queued new load) comes two minutes later: Zenter sends its confirmation after a
+// one-minute wait, and starting a new run for this phone before that would cancel the confirmation
+const NEXT_GAP_MIN = 2;
 const minutesFrom = (t, min) => new Date(new Date(t).getTime() + min * 60000).toISOString();
 const isDue = (inv, now = Date.now()) => !inv.wa_checked_at || now - new Date(inv.wa_checked_at).getTime() >= CHECK_MIN() * 60000 - 30000;
 /* oldest report first, never-reported first of all, then oldest load */
@@ -119,6 +121,14 @@ async function planNextCheck(tid) {
   const loads = await invoicesOf(tid, LOOP_ST); let at = null;
   if (loads.some(x => isDue(x))) at = minutesFrom(Date.now(), NEXT_GAP_MIN);
   else if (loads.length) at = minutesFrom([...loads].sort(byCheck)[0].wa_checked_at, CHECK_MIN());
+  await setNextCheck(tid, at); return at;
+}
+/* A load is queued behind the one just answered: let api/tick send it after the gap (not now, see NEXT_GAP_MIN). */
+async function planRelease(tid) {
+  if (!tid || !(await invoicesOf(tid, ['assigned'])).some(i => i.wa_queued)) return null;
+  const soon = minutesFrom(Date.now(), NEXT_GAP_MIN);
+  const t = (await json(await rest(`transporters?id=eq.${tid}&select=next_check_at`)))[0] || {};
+  const at = t.next_check_at && t.next_check_at < soon ? t.next_check_at : soon;
   await setNextCheck(tid, at); return at;
 }
 /* Send one status check now: picks the load reported on longest ago, makes it the current load, starts the status flow. */
@@ -146,5 +156,5 @@ function cors(req, res) {
   return false;
 }
 
-module.exports = { cors, env, configured, rest, json, body, findInvoice, persist, requireAdmin, digits, samePhone, getSettings, transporterByPhone, invoicesOf, setCurrent, zenter, stopJourney, stopStatus, startJourney, busyWith, releaseQueue,
+module.exports = { cors, env, configured, rest, json, body, findInvoice, persist, requireAdmin, digits, samePhone, getSettings, transporterByPhone, invoicesOf, setCurrent, zenter, stopJourney, stopStatus, startJourney, busyWith, releaseQueue, planRelease,
   CHECK_MIN, isDue, byCheck, setNextCheck, planNextCheck, sendStatusCheck };

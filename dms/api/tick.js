@@ -17,6 +17,8 @@ module.exports = async (req, res) => {
       if (!Array.isArray(claim) || !claim.length) continue;
       // still accepting / entering LR for a load on WhatsApp: don't interrupt, try again in 5 minutes (already set by the claim)
       if ((await L.busyWith(t.id)).length) { out.push({ transporter: t.name, skipped: 'busy with Accept / LR' }); continue; }
+      // a new load waiting behind the last one goes first (its Accept / LR comes before any status check)
+      const rel = await L.releaseQueue(t.id); if (rel) { out.push({ transporter: t.name, released: rel }); continue; }
       out.push({ transporter: t.name, ...(await L.sendStatusCheck(t)) });
     }
     res.status(200).json({ ok: true, checked: out });

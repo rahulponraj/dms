@@ -139,7 +139,8 @@ module.exports = async (req, res) => {
       if (others.length) await L.rest('activity_log', { method: 'POST', body: JSON.stringify(others.map(x => ({ invoice_id: x.id, actor: 'WhatsApp · transporter', action: 'Transporter asked HQ for help', note: 'Alert raised on ' + inv.invoice_no + '. Open loads: ' + d.loads }))) });
     }
     // the transporter finished (or refused) a load's first steps: send any load that was queued behind it
-    let released = null; if (['lr', 'rejected'].includes(event) && !r.noop) released = await L.releaseQueue(inv.transporter_id);
+    // (api/tick sends it a little later, after Zenter's confirmation for this answer)
+    let released = null; if (['lr', 'rejected'].includes(event) && !r.noop) { const at = await L.planRelease(inv.transporter_id); if (at) released = { queued_send_at: at }; }
     const out = { ok: true, invoice_no: inv.invoice_no, event, status: r.patch.status || inv.status, noop: !!r.noop, pod_url: r.patch.pod_url || undefined };
     if (event === 'help') out.msg = r.messages[r.messages.length - 1].body;
     // LR / Reject from the journey flow: a confirmation for WhatsApp, also kept in the DMS chat
