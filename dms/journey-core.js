@@ -8,7 +8,7 @@
     T1: { name: 'Assignment', when: 'HQ assigns a transporter',
       text: 'പുതിയ ലോഡ് നൽകിയിരിക്കുന്നു.\nഇൻവോയ്സ് {{invoice_no}}\nഡീലർ: {{dealer}}, {{city}}\nയൂണിറ്റുകൾ: {{units}}\nഡെലിവറി തീയതി: {{expected_date}}\nസ്വീകരിക്കുന്നോ നിരസിക്കുന്നോ എന്ന് മറുപടി നൽകുക.', buttons: ['സ്വീകരിക്കുന്നു', 'നിരസിക്കുന്നു'] },
     T2: { name: 'LR request', when: 'Transporter accepted',
-      text: 'ഇൻവോയ്സ് {{invoice_no}} സ്വീകരിച്ചതിന് നന്ദി. ലോഡ് ഡിസ്പാച്ച് ചെയ്ത ശേഷം താഴെയുള്ള ഫോമിൽ LR നമ്പറും LR ഫോട്ടോയും നൽകുക.' },
+      text: 'ഇൻവോയ്സ് {{invoice_no}} സ്വീകരിച്ചതിന് നന്ദി ✅ ലോഡ് ഡിസ്പാച്ച് ചെയ്ത ശേഷം താഴെയുള്ള ഫോമിൽ LR നമ്പർ നൽകുക.' },
     T3: { name: 'Status check', when: 'After dispatch, then every 12 hours (sent by the DMS)',
       text: 'സ്റ്റാറ്റസ് ചെക്ക്: ഇൻവോയ്സ് {{invoice_no}} ({{dealer}}). ഈ ലോഡ് ഇപ്പോൾ എവിടെയാണ്?', buttons: ['യാത്രയിൽ', 'വൈകുന്നു', 'ഡെലിവർ ചെയ്തു', 'മറ്റൊരു ലോഡ്', 'HQ-യെ ബന്ധപ്പെടുക'] },
     T4: { name: 'Delay form', when: 'Transporter chose Delayed',
