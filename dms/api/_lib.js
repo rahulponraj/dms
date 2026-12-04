@@ -27,11 +27,11 @@ async function persist(inv, { patch = {}, log = [], messages = [] }) {
     const r = await rest(`invoices?id=eq.${inv.id}`, { method: 'PATCH', body: JSON.stringify(patch) });
     if (!r.ok) throw new Error('Could not update invoice: ' + JSON.stringify(await json(r)));
   }
-  if (log.length) await rest('activity_log', { method: 'POST', body: JSON.stringify(log.map(l => ({ invoice_id: inv.id, actor: l.actor, action: l.action, note: l.note || null }))) });
-  if (messages.length) {
-    const t0 = Date.now(); // keep chat order stable inside one request
-    await rest('messages', { method: 'POST', body: JSON.stringify(messages.map((m, i) => ({ invoice_id: inv.id, direction: m.direction, kind: m.kind, body: m.body, media_url: m.media_url || null, created_at: new Date(t0 + i * 400).toISOString() }))) });
-  }
+  const t0 = Date.now(); // keep chat order stable inside one request
+  await Promise.all([
+    log.length && rest('activity_log', { method: 'POST', body: JSON.stringify(log.map(l => ({ invoice_id: inv.id, actor: l.actor, action: l.action, note: l.note || null }))) }),
+    messages.length && rest('messages', { method: 'POST', body: JSON.stringify(messages.map((m, i) => ({ invoice_id: inv.id, direction: m.direction, kind: m.kind, body: m.body, media_url: m.media_url || null, created_at: new Date(t0 + i * 400).toISOString() }))) }),
+  ]);
 }
 
 /* The caller must be a signed-in HQ admin (Supabase access token in the Authorization header). */

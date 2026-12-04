@@ -61,23 +61,28 @@ async function applyToMany(t, event, b, sel) {
       photos.push(/^(https?:\/\/|pod\/)/.test(ref) ? ref : (await fetchPodPhoto(ref, sel.list[photos.length] ? sel.list[photos.length].invoice_no : sel.list[0].invoice_no)) || ref);
     }
   }
-  const done = [], failed = [], now = new Date().toISOString(); let date = '', last = null;
-  for (let i = 0; i < sel.list.length; i++) {
-    const inv = await L.findInvoice({ invoice_id: sel.list[i].id });
+  const failed = [], now = new Date().toISOString(); let date = '', last = null;
+  // every selected load at once (Zenter waits only a few seconds for this answer)
+  const results = await Promise.all(sel.list.map(async (x, i) => {
+    const inv = await L.findInvoice({ invoice_id: x.id });
     const d = { ...b }; if (event === 'pod') d.media_url = photos[i] || photos[0] || '';
     const r = J.applyEvent(inv, event, d);
-    if (!r.ok) { failed.push(inv.invoice_no + ': ' + r.error); continue; }
+    if (!r.ok) return { inv, error: r.error };
+    if (sel.list.length > 1) r.log.forEach(l => { l.note = [l.note, 'one answer for ' + sel.list.length + ' loads'].filter(Boolean).join(' · '); });
+    r.patch.wa_checked_at = now;
+    await L.persist(inv, r);
+    return { inv, r };
+  }));
+  const done = [];
+  for (const { inv, r, error } of results) {
+    if (error) { failed.push(inv.invoice_no + ': ' + error); continue; }
     if (r.patch.revised_date) date = r.patch.revised_date;
     last = { invoice_no: inv.invoice_no, status: r.patch.status || inv.status, pod_url: r.patch.pod_url || undefined, noop: !!r.noop };
-    if (sel.list.length > 1) r.log.forEach(l => { l.note = [l.note, 'one answer for ' + sel.list.length + ' loads'].filter(Boolean).join(' · '); });
-    await L.persist(inv, r);
-    await L.rest(`invoices?id=eq.${inv.id}`, { method: 'PATCH', body: JSON.stringify({ wa_checked_at: now }) });
     done.push(inv);
   }
-  const next_check = await L.planNextCheck(t.id);
   const msg = J.doneMessage(event, done.map(x => x.invoice_no), { date, unknown: sel.unknown, failed });
   // the confirmation the transporter gets on WhatsApp, also kept in each load's chat in the DMS
-  for (const inv of done) await L.persist(inv, { messages: [{ direction: 'out', kind: 'done', body: msg }] });
+  const [next_check] = await Promise.all([L.planNextCheck(t.id), ...done.map(inv => L.persist(inv, { messages: [{ direction: 'out', kind: 'done', body: msg }] }))]);
   const out = { ok: done.length > 0, event, updated: done.map(x => x.invoice_no), unknown: sel.unknown, failed, next_check, msg };
   if (done.length === 1 && last) Object.assign(out, last);   // one load: same fields as before (invoice_no, status, pod_url)
   if (!done.length) out.error = failed.join('; ') || 'nothing updated';
