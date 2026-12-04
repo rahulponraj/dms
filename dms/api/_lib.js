@@ -83,7 +83,7 @@ async function startJourney(inv, kind, message, note) {
   const phone = digits(inv.transporter_phone), st = await getSettings();
   await stopStatus(phone); await stopJourney(phone);
   return zenter({ flow_key: FLOW(), phone, action: 'start', name: inv.transporter_name || undefined, event_id: inv.id + ':' + kind + ':' + Date.now(),
-    variables: { invoice_no: inv.invoice_no, transporter: inv.transporter_name, dealer: inv.dealer, city: inv.city, units: inv.units, expected_date: inv.expected_date,
+    variables: { invoice_no: inv.invoice_no, transporter: inv.transporter_name, dealer: inv.dealer, city: inv.city || '', place: [inv.dealer, inv.city].filter(Boolean).join(', '), units: inv.units, expected_date: inv.expected_date,
       message, kind, note: note || '', phone, hq_phone: st.hq_phone || '', hq_line: require('../journey-core.js').hqLine(st) } });
 }
 /* A transporter is "busy" while a load waits for Accept or LR: a new load's WhatsApp would interrupt that step, so it queues. */

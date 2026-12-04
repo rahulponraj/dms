@@ -6,7 +6,7 @@
   /* WhatsApp texts the transporter sees (Malayalam). Invoice / LR numbers and dates stay as they are. */
   const TEMPLATES = {
     T1: { name: 'Assignment', when: 'HQ assigns a transporter',
-      text: 'പുതിയ ലോഡ് നൽകിയിരിക്കുന്നു.\nഇൻവോയ്സ് {{invoice_no}}\nഡീലർ: {{dealer}}, {{city}}\nയൂണിറ്റുകൾ: {{units}}\nഡെലിവറി തീയതി: {{expected_date}}\nസ്വീകരിക്കുന്നോ നിരസിക്കുന്നോ എന്ന് മറുപടി നൽകുക.', buttons: ['സ്വീകരിക്കുന്നു', 'നിരസിക്കുന്നു'] },
+      text: 'പുതിയ ലോഡ് നൽകിയിരിക്കുന്നു.\nഇൻവോയ്സ് {{invoice_no}}\nഡീലർ: {{place}}\nയൂണിറ്റുകൾ: {{units}}\nഡെലിവറി തീയതി: {{expected_date}}\nസ്വീകരിക്കുന്നോ നിരസിക്കുന്നോ എന്ന് മറുപടി നൽകുക.', buttons: ['സ്വീകരിക്കുന്നു', 'നിരസിക്കുന്നു'] },
     T2: { name: 'LR request', when: 'Transporter accepted',
       text: 'ഇൻവോയ്സ് {{invoice_no}} സ്വീകരിച്ചതിന് നന്ദി ✅ ലോഡ് ഡിസ്പാച്ച് ചെയ്ത ശേഷം താഴെയുള്ള ഫോമിൽ LR നമ്പർ നൽകുക.' },
     T3: { name: 'Status check', when: 'After dispatch, then every 12 hours (sent by the DMS)',
@@ -53,7 +53,7 @@
 
   const fill = (s, v) => String(s).replace(/\{\{(\w+)\}\}/g, (_, k) => (v[k] == null || v[k] === '' ? '—' : v[k]));
   function render(code, inv, ctx) {
-    const t = TEMPLATES[code]; const v = Object.assign({ invoice_no: inv.invoice_no, dealer: inv.dealer, city: inv.city, units: inv.units, expected_date: inv.expected_date, note: '' }, ctx || {});
+    const t = TEMPLATES[code]; const v = Object.assign({ invoice_no: inv.invoice_no, dealer: inv.dealer, city: inv.city, place: [inv.dealer, inv.city].filter(Boolean).join(', '), units: inv.units, expected_date: inv.expected_date, note: '' }, ctx || {});
     return { direction: 'out', kind: code, body: fill(t.text, v), buttons: t.buttons || null };
   }
   const inMsg = (body, media) => ({ direction: 'in', kind: 'reply', body, media_url: media || null });
